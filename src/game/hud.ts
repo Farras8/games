@@ -5,8 +5,9 @@ import { DISHES, HZ, ITEMS, MENU, PLAYERS, ROUND_TICKS } from '../sim/rules'
 import { waveAt } from '../sim/wave'
 import { comboFor, dashEnabled, roundLimit, servedCount } from '../sim/expansion'
 import { mapWave } from '../sim/hazards'
-import { CHAOS, MAPS, MODES, POWERS, playerName, type Profile } from '../sim/catalog'
+import { CHAOS, MAPS, POWERS, playerName, type Profile } from '../sim/catalog'
 import type { Series } from '../sim/series'
+import { GameGuide } from './guide'
 
 type MenuAction = { label: string, run: () => void }
 
@@ -32,6 +33,7 @@ export class Hud {
   readonly pause = byId<HTMLButtonElement>('pause')
   readonly sound = byId<HTMLButtonElement>('sound')
   readonly guide = byId<HTMLDialogElement>('play-guide')
+  readonly guidebook: GameGuide
   private readonly score = { 1: byId('score-1'), 2: byId('score-2') }
   private readonly held = { 1: byId('held-1'), 2: byId('held-2') }
   private readonly timer = byId('timer')
@@ -53,10 +55,9 @@ export class Hud {
     this.pause.addEventListener('click', actions.togglePause, { signal })
     this.sound.addEventListener('click', actions.toggleSound, { signal })
     byId('open-guide').addEventListener('click', actions.openGuide, { signal })
+    this.guidebook = new GameGuide(this.guide, signal)
     const list = byId('orders')
-    const recipes = byId('guide-recipes')
     list.replaceChildren()
-    recipes.replaceChildren()
     for (const dish of DISHES) {
       const ticket = document.createElement('li')
       const icon = document.createElement('span')
@@ -74,7 +75,6 @@ export class Hud {
       points.textContent = '+' + MENU[dish].points
       recipe.append(title, route)
       ticket.append(icon, recipe, points)
-      recipes.append(ticket.cloneNode(true))
       list.append(ticket)
       this.orders[dish] = { ticket, points }
     }
@@ -103,9 +103,6 @@ export class Hud {
       this.ready[id].hidden = player !== undefined
       byId('online-you-' + id).hidden = player !== id
     }
-    byId('guide-local-controls').hidden = player !== undefined
-    byId('guide-online-controls').hidden = player === undefined
-    byId('guide-online-room').hidden = player === undefined
   }
 
   previewKeys(isDown: (key: string) => boolean) {
@@ -265,10 +262,7 @@ export class Hud {
       : [warning, power ? POWERS[power.kind].name + ' segera muncul' : ''].filter(Boolean).join(' · ')
     special.hidden = !specialText
     setText(special, specialText)
-    setText(byId('guide-objective'), exp ? MODES[exp.settings.mode].goal : 'Kumpulkan poin sebanyak mungkin dalam 2 menit. Skor tertinggi menang.')
-    setText(byId('guide-expansion'), exp ? MAPS[exp.settings.map].hint
-      + (dashEnabled(state) ? ' Dash pakai Shift.' : '') + ' Emote cepat pakai R atau O.'
-      + (exp.settings.arcade ? ' Pesanan kapten menggandakan nilai dasar hingga 2× sebelum bonus combo.' : '') : '')
+    this.guidebook.setSettings(exp?.settings)
     const wave = state.tick > 0 ? exp ? mapWave(state, state.tick - 1) : waveAt(state.round, state.tick - 1) : null
     this.wave.hidden = !wave
     if (!wave) return

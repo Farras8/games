@@ -168,6 +168,7 @@ export class OnlineGame {
     find('practice-notice').hidden = true
     find('local-rules').hidden = true
     this.hud.setOnline()
+    this.hud.guidebook.setSettings()
     this.sections('Pilih cara bermain', 'Adu cepat masak selama dua menit.', 'mode-home')
   }
 
@@ -401,6 +402,7 @@ export class OnlineGame {
   }
 
   private showJoin() {
+    this.hud.guidebook.setSettings()
     this.sections(this.codeInput.value ? 'Gabung ke dapur' : 'Main Online',
       'Buat room untuk dua koki atau masukkan kode undangan.', 'online-entry')
     find<HTMLButtonElement>('create-room').disabled = this.client.busy || Boolean(this.client.session)
@@ -414,6 +416,7 @@ export class OnlineGame {
   }
 
   private showLobby(snap: RoomSnapshot) {
+    this.hud.guidebook.setSettings(snap.settings)
     this.sections('Lobi kapal', this.hint() || MODES[snap.settings.mode].name + ' · ' + MAPS[snap.settings.map].name
       + (snap.settings.bestOf === 3 ? ' · Best of 3' : '') + ' · Siap untuk mulai.', 'room-lobby')
     setText(find('room-code'), snap.code)

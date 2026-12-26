@@ -280,6 +280,7 @@ export class GameScene extends Phaser.Scene {
     this.hud.pause.disabled = false
     const options = [
       { label: 'Lanjut', run: () => this.resume() },
+      { label: 'Panduan', run: () => this.openGuide() },
     ]
     if (this.practiceMap) options.push({ label: 'Alat Latihan', run: () => this.trainingTools() },
       { label: 'Ulangi', run: () => this.beginRound(1) },
