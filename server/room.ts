@@ -1,0 +1,371 @@
+import { randomBytes, randomInt } from 'node:crypto'
+import type { Socket } from 'socket.io'
+import { createMatch, result, stepMatch } from '../src/sim/match'
+import { DEFAULT_SETTINGS, cleanProfile, defaultProfile, parseSettings, SOCIAL_CHALLENGES, TEAM_CHALLENGES, type Challenge, type Settings } from '../src/sim/catalog'
+import { newSeries, recordRound } from '../src/sim/series'
+import { resetMotion } from '../src/sim/hazards'
+import type { ActionHint } from '../src/sim/interaction'
+import type { FrameInput, PlayerId } from '../src/sim/model'
+import { COUNTDOWN_TICKS, HZ, PLAYERS } from '../src/sim/rules'
+import {
+  MOVE_LEASE_MS, RECOVERY_MS,
+  type Action, type ActionResult, type Availability, type ClientEvents, type Direction,
+  type LobbyChange, type Move, type PauseReason, type Phase, type Reply, type RoomSnapshot, type ServerEvents, type Session,
+} from '../src/shared/protocol'
+
+export type Peer = Socket<ClientEvents, ServerEvents>
+const NEUTRAL: Direction = { horizontal: 0, vertical: 0 }
+const IDLE_MS = { lobby: 600_000, paused: 300_000, results: 300_000 }
+const EXPIRY_MESSAGES = {
+  lobby: 'Lobi sudah berakhir. Buat room baru.',
+  paused: 'Jeda terlalu lama. Ronde dibatalkan.',
+  results: 'Room sudah berakhir.',
+}
+type Seat = {
+  socket: Peer | null
+  token: string
+  until: number | null
+  vote: boolean
+  available: Availability
+  movement: Direction & { sequence: number }
+  movedAt: number
+  queue: Action[]
+  actions: Map<string, ActionResult | null>
+}
+
+export class Room {
+  readonly id = randomBytes(16).toString('hex')
+  readonly seats: Record<PlayerId, Seat | null> = { 1: null, 2: null }
+  match = createMatch(1)
+  settings: Settings = { ...DEFAULT_SETTINGS }
+  profiles = { 1: defaultProfile(1), 2: defaultProfile(2) }
+  challenge: Challenge | null = null
+  series = newSeries()
+  endVotes = { 1: false, 2: false }
+  phase: Phase = 'lobby'
+  phaseEpoch = 0
+  private generation = 0
+  private revision = 0
+  private countdown = 0
+  private pause: RoomSnapshot['pause'] = null
+  private activity: number
+
+  constructor(readonly code: string, now: number, private readonly remove: (room: Room) => void) {
+    this.activity = now
+  }
+
+  attach(player: PlayerId, socket: Peer, now: number, previous?: Seat): Session {
+    const seat: Seat = previous ?? {
+      token: randomBytes(32).toString('hex'), available: 'hidden', vote: false,
+      movement: { ...NEUTRAL, sequence: 0 }, movedAt: 0, queue: [], actions: new Map(), socket: null, until: null,
+    }
+    seat.socket = socket
+    seat.available = 'hidden'
+    seat.until = null
+    seat.vote = false
+    this.seats[player] = seat
+    if (this.phase === 'lobby') this.activity = now
+    return { id: this.id, code: this.code, token: seat.token, player }
+  }
+
+  broadcast(now: number, volatile = false) {
+    const status = (player: PlayerId) => {
+      const seat = this.seats[player]
+      return seat && { connected: Boolean(seat.socket), vote: seat.vote, available: seat.available, until: seat.until }
+    }
+    const snapshot: RoomSnapshot = {
+      id: this.id, code: this.code, revision: ++this.revision,
+      round: this.match.round, phase: this.phase, phaseEpoch: this.phaseEpoch, generation: this.generation,
+      seats: { 1: status(1), 2: status(2) }, countdown: this.countdown, pause: this.pause, serverTime: now,
+      movement: {
+        1: this.seats[1]?.movement ?? { ...NEUTRAL, sequence: 0 },
+        2: this.seats[2]?.movement ?? { ...NEUTRAL, sequence: 0 },
+      },
+      match: this.match,
+      outcome: this.phase === 'results' ? result(this.match) : null,
+      settings: this.settings, profiles: this.profiles, challenge: this.challenge, series: this.series, endVotes: this.endVotes,
+    }
+    for (const player of PLAYERS) {
+      const socket = this.seats[player]?.socket
+      if (volatile) socket?.volatile.emit('match:snapshot', snapshot)
+      else socket?.emit('match:snapshot', snapshot)
+    }
+  }
+
+  private transition(phase: Phase, now: number) {
+    this.phase = phase
+    this.phaseEpoch += 1
+    this.activity = now
+    resetMotion(this.match)
+    for (const seat of Object.values(this.seats)) {
+      if (!seat) continue
+      seat.vote = false
+      seat.movement = { ...NEUTRAL, sequence: 0 }
+      seat.queue.length = 0
+      for (const [actionId, response] of seat.actions) if (response === null) seat.actions.delete(actionId)
+    }
+  }
+
+  private begin(now: number) {
+    this.transition('countdown', now)
+    this.countdown = COUNTDOWN_TICKS
+    this.pause = null
+    this.broadcast(now)
+  }
+
+  private newRound(round: number) {
+    this.match = createMatch(round, this.settings)
+    this.endVotes = { 1: false, 2: false }
+    for (const id of PLAYERS) this.seats[id]?.actions.clear()
+  }
+
+  configure(player: PlayerId, change: LobbyChange, now: number): Reply {
+    const rejected = { ok: false as const, message: 'Pilihan tidak tersedia pada tahap ini.' }
+    if (change.kind === 'end-series') {
+      if ((this.phase !== 'playing' && this.phase !== 'paused') || !this.match.expansion?.deciding) return rejected
+      this.endVotes[player] = !this.endVotes[player]
+      if (this.endVotes[1] && this.endVotes[2]) {
+        this.match.expansion.winner = null
+        this.match.expansion.phase = 'done'
+        recordRound(this.series, this.match, this.settings)
+        this.challenge = null
+        this.transition('results', now)
+      }
+    } else if (change.kind === 'rules') {
+      if (this.phase !== 'results' || !this.series.complete) return rejected
+      this.challenge = null
+      this.series = newSeries(this.series.bestTeam)
+      this.transition('lobby', now)
+    } else {
+      if (this.phase !== 'lobby') return rejected
+      if (change.kind === 'profile') {
+        const profile = cleanProfile(change.profile, player)
+        if (JSON.stringify(profile) === JSON.stringify(this.profiles[player])) return { ok: true }
+        this.profiles[player] = profile
+        if (this.seats[player]) this.seats[player]!.vote = false
+      } else {
+        if (change.kind === 'settings') {
+          const settings = parseSettings(change.settings)
+          if (player !== 1 || !settings) return rejected
+          if (JSON.stringify(settings) === JSON.stringify(this.settings)) return { ok: true }
+          if (settings.mode !== this.settings.mode) this.challenge = null
+          this.settings = settings
+        } else if (change.kind === 'challenge') {
+          const length = this.settings.mode === 'coop' ? TEAM_CHALLENGES.length : SOCIAL_CHALLENGES.length
+          const prior = this.challenge?.id
+          const id = prior === undefined ? randomInt(length) : (prior + 1 + randomInt(length - 1)) % length
+          this.challenge = { id, revision: this.phaseEpoch + 1, votes: { 1: false, 2: false } }
+        } else if (change.kind === 'challenge-vote') {
+          if (!this.challenge || this.challenge.id !== change.challengeId
+            || this.challenge.revision !== change.revision || typeof change.value !== 'boolean') return rejected
+          if (change.value && this.challenge.votes[player]) return { ok: true }
+          if (change.value) this.challenge.votes[player] = true
+          else this.challenge = null
+        } else return rejected
+        for (const seat of Object.values(this.seats)) if (seat) seat.vote = false
+      }
+      this.phaseEpoch += 1
+      this.activity = now
+    }
+    this.broadcast(now)
+    return { ok: true }
+  }
+
+  vote(player: PlayerId, phase: Phase, value: boolean, now: number): Reply {
+    const seat = this.seats[player]
+    if (phase !== this.phase || !seat || !PLAYERS.every(id => this.seats[id]?.socket)) {
+      return { ok: false, message: 'Tunggu kedua koki tersambung.' }
+    }
+    if (value && seat.available !== 'ready') return { ok: false, message: 'Perangkatmu belum siap.' }
+    if (seat.vote !== value) this.activity = now
+    seat.vote = value
+    if (PLAYERS.every(id => this.seats[id]?.vote && this.seats[id]?.available === 'ready')) {
+      if (phase === 'results') {
+        if (this.series.complete) {
+          this.series = newSeries(this.series.bestTeam)
+          this.challenge = null
+        }
+        this.newRound(this.match.round + 1)
+      } else if (phase === 'lobby') {
+        if (this.challenge && !(this.challenge.votes[1] && this.challenge.votes[2])) this.challenge = null
+        this.newRound(this.series.rounds.length ? this.match.round + 1 : this.match.round)
+      }
+      this.begin(now)
+    } else this.broadcast(now)
+    return { ok: true }
+  }
+
+  setAvailability(player: PlayerId, availability: Availability, now: number) {
+    const seat = this.seats[player]
+    if (!seat || seat.available === availability) return
+    seat.available = availability
+    if (availability !== 'ready') {
+      seat.vote = false
+      if (this.phase === 'countdown' || this.phase === 'playing') {
+        this.requestPause(player, availability, now)
+        return
+      }
+    }
+    this.broadcast(now)
+  }
+
+  requestPause(player: PlayerId, reason: PauseReason, now: number) {
+    if (this.phase !== 'countdown' && this.phase !== 'playing') return
+    this.transition('paused', now)
+    this.pause = { by: player, reason }
+    this.broadcast(now)
+  }
+
+  disconnected(player: PlayerId, socket: Peer, now: number) {
+    const seat = this.seats[player]
+    if (!seat || seat.socket !== socket) return
+    seat.socket = null
+    seat.until = now + RECOVERY_MS
+    for (const other of Object.values(this.seats)) if (other) other.vote = false
+    this.endVotes = { 1: false, 2: false }
+    if (this.phase === 'playing' || this.phase === 'countdown') {
+      this.requestPause(player, 'disconnect', now)
+    } else this.broadcast(now)
+  }
+
+  leave(player: PlayerId, now: number, expired = false) {
+    const seat = this.seats[player]
+    if (!seat) return
+    if (this.phase === 'lobby' && player === 2) {
+      seat.socket?.emit('room:closed', { id: this.id, message: 'Kamu keluar dari room.' })
+      this.seats[2] = null
+      this.profiles[2] = defaultProfile(2)
+      this.challenge = null
+      if (this.seats[1]) this.seats[1].vote = false
+      this.activity = now
+      this.broadcast(now)
+      return
+    }
+    const message = this.phase === 'results' ? 'Lawan meninggalkan room.'
+      : this.phase === 'lobby' ? 'Pembuat room sudah keluar.'
+        : expired ? 'Koneksi terputus terlalu lama. Ronde dibatalkan.' : 'Seorang koki keluar. Ronde dibatalkan.'
+    this.close(message)
+  }
+
+  close(message: string) {
+    for (const seat of Object.values(this.seats)) seat?.socket?.emit('room:closed', { id: this.id, message, series: this.series })
+    this.remove(this)
+  }
+
+  move(player: PlayerId, payload: Move, now: number) {
+    const seat = this.seats[player]!
+    if (this.phase !== 'playing' || payload.round !== this.match.round
+      || payload.generation !== this.generation || payload.sequence <= seat.movement.sequence) return
+    seat.movement = { horizontal: payload.horizontal, vertical: payload.vertical, sequence: payload.sequence }
+    seat.movedAt = now
+  }
+
+  action(player: PlayerId, payload: Action) {
+    const seat = this.seats[player]!
+    const saved = seat.actions.get(payload.actionId)
+    if (saved && saved.generation === payload.generation && saved.round === payload.round) {
+      seat.socket?.emit('action:result', saved)
+      return
+    }
+    if (this.phase !== 'playing' || payload.round !== this.match.round || payload.generation !== this.generation) return
+    if (seat.actions.has(payload.actionId)) return
+    if (seat.queue.length >= 4 || seat.actions.size >= 12_000) {
+      this.confirm(seat, payload, { ok: false, message: 'Tunggu aksi sebelumnya.' }, false)
+      return
+    }
+    seat.actions.set(payload.actionId, null)
+    seat.queue.push(payload)
+  }
+
+  private confirm(seat: Seat, payload: Action, reply: Reply, remember = true) {
+    const response = {
+      id: this.id, round: this.match.round, generation: this.generation, tick: this.match.tick, actionId: payload.actionId, reply,
+    }
+    if (remember) seat.actions.set(payload.actionId, response)
+    seat.socket?.emit('action:result', response)
+  }
+
+  tick(now: number) {
+    for (const player of PLAYERS) {
+      const until = this.seats[player]?.until
+      if (until != null && now >= until) {
+        const continues = this.phase === 'lobby' && player === 2
+        this.leave(player, now, true)
+        if (!continues) return
+      }
+    }
+    if (this.phase === 'lobby' || this.phase === 'paused' || this.phase === 'results') {
+      if (now - this.activity >= IDLE_MS[this.phase]) this.close(EXPIRY_MESSAGES[this.phase])
+      return
+    }
+    if (this.phase === 'countdown') {
+      this.countdown -= 1
+      if (this.countdown === 0) {
+        this.transition('playing', now)
+        this.generation += 1
+        this.broadcast(now)
+      } else if (this.countdown % HZ === 0) this.broadcast(now)
+      return
+    }
+
+    const selected: Partial<Record<PlayerId, Action>> = {}
+    const hints: Partial<Record<PlayerId, ActionHint | null>> = {}
+    const forPlayer = (player: PlayerId) => {
+      const seat = this.seats[player]!
+      if (now - seat.movedAt >= MOVE_LEASE_MS) seat.movement = { ...seat.movement, ...NEUTRAL }
+      const first = seat.queue[0]
+      const distinct = new Set<Action['kind']>()
+      let count = 0
+      for (const pending of seat.queue) {
+        if (distinct.has(pending.kind)) break
+        distinct.add(pending.kind)
+        count += 1
+      }
+      const actions = first ? seat.queue.splice(0, count) : []
+      const emote = actions.find(entry => entry.kind === 'emote')
+      const action = actions.find(entry => entry.kind === 'interact') ?? actions.find(entry => entry.kind === 'drop')
+        ?? actions.find(entry => entry.kind === 'dash')
+      if (action) {
+        selected[player] = action
+        if (action.kind === 'interact') hints[player] = action.target ?? null
+      }
+      for (const entry of actions) {
+        if (entry === emote) this.confirm(seat, entry, { ok: true })
+        else if (entry !== action) this.confirm(seat, entry, { ok: false, message: 'Aksi utama didahulukan.' })
+      }
+      return { ...seat.movement, interactPressed: action?.kind === 'interact', dropPressed: action?.kind === 'drop',
+        dashPressed: action?.kind === 'dash', emote: emote?.emote }
+    }
+    const frame: FrameInput = { 1: forPlayer(1), 2: forPlayer(2) }
+    const previous = this.match.expansion?.phase
+    const events = stepMatch(this.match, frame, hints)
+    for (const player of PLAYERS) {
+      const action = selected[player]
+      if (!action) continue
+      const rejection = events.find(event => event.kind === 'rejected' && event.player === player)
+      this.confirm(this.seats[player]!, action, rejection?.kind === 'rejected'
+        ? { ok: false, message: rejection.message } : { ok: true })
+    }
+    const worldEvents = events.filter(event => event.kind !== 'rejected')
+    if (worldEvents.length) {
+      for (const seat of Object.values(this.seats)) seat?.socket?.emit('match:event', {
+        id: this.id, round: this.match.round, generation: this.generation, tick: this.match.tick, events: worldEvents,
+      })
+    }
+    if (events.some(event => event.kind === 'finished')) {
+      recordRound(this.series, this.match, this.settings)
+      this.transition('results', now)
+      this.broadcast(now)
+    } else if (previous !== this.match.expansion?.phase) {
+      this.generation += 1
+      this.phaseEpoch += 1
+      for (const seat of Object.values(this.seats)) {
+        if (!seat) continue
+        seat.queue.length = 0
+        seat.movement = { ...NEUTRAL, sequence: 0 }
+        for (const [id, answer] of seat.actions) if (!answer) seat.actions.delete(id)
+      }
+      this.broadcast(now)
+    } else if (this.match.tick % 3 === 0) this.broadcast(now, true)
+  }
+}

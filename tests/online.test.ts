@@ -1,0 +1,253 @@
+import { randomUUID } from 'node:crypto'
+import type { AddressInfo } from 'node:net'
+import { io, type Socket } from 'socket.io-client'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { createGameServer } from '../server/game-server'
+import {
+  MOVE_LEASE_MS, PROTOCOL, RECOVERY_MS, type ClientEvents, type RoomSnapshot, type ServerEvents, type Session,
+} from '../src/shared/protocol'
+import { joystickDirection } from '../src/game/touch'
+import { COUNTDOWN_TICKS, ROUND_TICKS, STEP_MS } from '../src/sim/rules'
+import { DEFAULT_SETTINGS, MAPS, type MapId, type Mode } from '../src/sim/catalog'
+
+type Client = Socket<ServerEvents, ClientEvents>
+const entry = () => ({ requestId: randomUUID(), version: PROTOCOL })
+
+describe('online room', () => {
+  let time: number
+  let game: ReturnType<typeof createGameServer>
+  let clients: Map<Client, RoomSnapshot | undefined>
+  let endpoint: string
+
+  beforeEach(async () => {
+    time = 1000
+    clients = new Map()
+    game = createGameServer({ origins: [], now: () => time, automatic: false })
+    await new Promise<void>(resolve => game.http.listen(0, '127.0.0.1', resolve))
+    endpoint = 'http://127.0.0.1:' + (game.http.address() as AddressInfo).port
+  })
+
+  afterEach(async () => {
+    for (const socket of clients.keys()) socket.disconnect()
+    await game.close()
+  })
+
+  async function connect() {
+    const socket: Client = io(endpoint, { transports: ['websocket'], autoConnect: false, reconnection: false })
+    clients.set(socket, undefined)
+    socket.on('match:snapshot', snapshot => clients.set(socket, snapshot))
+    await new Promise<void>((resolve, reject) => {
+      socket.once('connect', resolve)
+      socket.once('connect_error', reject)
+      socket.connect()
+    })
+    return socket
+  }
+
+  const flush = async () => new Promise(resolve => setTimeout(resolve, 12))
+  const waitFor = async (predicate: () => boolean) => {
+    await expect.poll(predicate, { interval: 5, timeout: 1500 }).toBe(true)
+  }
+  const step = (count = 1) => {
+    for (let index = 0; index < count; index += 1) game.tick(time += STEP_MS)
+  }
+  const getSession = (reply: Awaited<ReturnType<Client['emitWithAck']>>) => {
+    expect(reply.ok).toBe(true)
+    return reply.value as Session
+  }
+  async function lobby() {
+    const one = await connect()
+    const two = await connect()
+    const first = getSession(await one.emitWithAck('room:create', entry()))
+    const second = getSession(await two.emitWithAck('room:join', { ...entry(), code: first.code.toLowerCase() }))
+    one.emit('room:availability', { id: first.id, available: 'ready' })
+    two.emit('room:availability', { id: first.id, available: 'ready' })
+    await waitFor(() => clients.get(two)?.seats[1]?.available === 'ready' && clients.get(two)?.seats[2]?.available === 'ready')
+    return { one, two, first, second, room: game.rooms.get(first.id)! }
+  }
+  function vote(socket: Client, event: 'room:ready' | 'match:continue' | 'match:rematch', value = true) {
+    const snap = clients.get(socket)!
+    return socket.emitWithAck(event, {
+      id: snap.id, round: snap.round, phaseEpoch: snap.phaseEpoch, requestId: randomUUID(), value,
+    })
+  }
+  async function play() {
+    const room = await lobby()
+    expect((await vote(room.one, 'room:ready')).ok).toBe(true)
+    expect(room.room.phase).toBe('lobby')
+    expect((await vote(room.two, 'room:ready')).ok).toBe(true)
+    step(COUNTDOWN_TICKS)
+    await waitFor(() => clients.get(room.two)?.phase === 'playing' && clients.get(room.one)?.phase === 'playing')
+    return room
+  }
+
+  it('makes and joins a private room, deduplicates requests, and rejects a third or obsolete client', async () => {
+    const first = await connect()
+    const second = await connect()
+    const third = await connect()
+    const request = entry()
+    const session = getSession(await first.emitWithAck('room:create', request))
+    expect(getSession(await first.emitWithAck('room:create', request))).toEqual(session)
+    const replies = await Promise.all([second, third].map(socket =>
+      socket.emitWithAck('room:join', { ...entry(), code: session.code }),
+    ))
+    expect(replies.filter(reply => reply.ok)).toHaveLength(1)
+    expect(game.rooms.size).toBe(1)
+    expect((await first.emitWithAck('room:create', { ...entry(), version: 0 })).ok).toBe(false)
+    await waitFor(() => clients.get(first)?.seats[2]?.connected === true)
+    expect(JSON.stringify(clients.get(first))).not.toContain(session.token)
+  })
+
+  it('blocks a portrait device, pauses from the guide, and requires two votes to resume', async () => {
+    const { one, two, first, room } = await lobby()
+    two.emit('room:availability', { id: first.id, available: 'rotate' })
+    await waitFor(() => clients.get(one)?.seats[2]?.available === 'rotate')
+    expect((await vote(one, 'room:ready')).ok).toBe(true)
+    expect((await vote(two, 'room:ready')).ok).toBe(false)
+    two.emit('room:availability', { id: first.id, available: 'ready' })
+    await waitFor(() => clients.get(one)?.seats[2]?.available === 'ready')
+    await vote(two, 'room:ready')
+    step(COUNTDOWN_TICKS + 19)
+    one.emit('room:availability', { id: first.id, available: 'guide' })
+    await waitFor(() => clients.get(two)?.phase === 'paused')
+    expect(room.match.tick).toBe(19)
+    step(60)
+    expect(room.match.tick).toBe(19)
+    expect((await vote(one, 'match:continue')).ok).toBe(false)
+    one.emit('room:availability', { id: first.id, available: 'ready' })
+    await waitFor(() => clients.get(two)?.seats[1]?.available === 'ready')
+    await vote(one, 'match:continue')
+    expect(room.phase).toBe('paused')
+    await vote(two, 'match:continue')
+    step(COUNTDOWN_TICKS + 1)
+    expect(room.match.tick).toBe(20)
+  })
+
+  it('uses the socket seat and movement lease, ignoring old input generations', async () => {
+    const { one, room, first } = await play()
+    const { generation } = clients.get(one)!
+    one.emit('input:move', { id: first.id, generation: generation - 1, round: 1, sequence: 2, horizontal: 1, vertical: 0 })
+    await flush()
+    step(3)
+    expect(room.match.chefs[1].position.x).toBe(4.5)
+    one.emit('input:move', { id: first.id, generation, round: 1, sequence: 1, horizontal: 1, vertical: 0 })
+    await waitFor(() => room.seats[1]?.movement.horizontal === 1)
+    step(4)
+    expect(room.match.chefs[1].position.x).toBeGreaterThan(4.5)
+    expect(room.match.chefs[2].position.x).toBe(10.5)
+    game.tick(time += MOVE_LEASE_MS)
+    expect(room.seats[1]?.movement.horizontal).toBe(0)
+  })
+
+  it('settles simultaneous ticket claims once and rejects a changed contextual target', async () => {
+    const { one, two, room, first } = await play()
+    const { generation } = clients.get(one)!
+    const results: string[] = []
+    one.on('action:result', result => results.push(result.reply.ok ? 'ok' : result.reply.message))
+    room.match.chefs[1].position = room.match.chefs[2].position = { x: 7.5, y: 1.5 }
+    for (const id of [1, 2] as const) room.match.chefs[id].held = 'shrimpSatay'
+    const action = {
+      id: first.id, round: 1, generation, actionId: randomUUID(), kind: 'interact',
+      target: { id: 'serve-8', kind: 'serve' },
+    } as const
+    one.emit('input:action', action)
+    two.emit('input:action', { ...action, actionId: randomUUID() })
+    await waitFor(() => room.seats[1]?.queue.length === 1 && room.seats[2]?.queue.length === 1)
+    step()
+    await waitFor(() => results.length === 1)
+    expect(room.match.chefs[1].served.shrimpSatay).toBe(1)
+    expect(room.match.chefs[2].held).toBe('shrimpSatay')
+    expect(room.match.priority).toBe(2)
+    one.emit('input:action', action)
+    await waitFor(() => results.length === 2)
+    expect(results).toEqual(['ok', 'ok'])
+    room.match.chefs[1].held = 'shrimpSatay'
+    room.match.chefs[1].position = { x: 7.5, y: 7.5 }
+    one.emit('input:action', { ...action, actionId: randomUUID() })
+    await waitFor(() => room.seats[1]?.queue.length === 1)
+    step()
+    await waitFor(() => results.length === 3)
+    expect(results[2]).toContain('Sasaran berubah')
+    expect(room.match.chefs[1].held).toBe('shrimpSatay')
+  })
+
+  it('restores a disconnected seat and removes the room when recovery expires', async () => {
+    const { one, two, second, room } = await play()
+    two.disconnect()
+    await waitFor(() => clients.get(one)?.phase === 'paused')
+    const restored = await connect()
+    const saved = getSession(await restored.emitWithAck('room:resume', { ...entry(), id: second.id, token: second.token }))
+    expect(saved).toEqual(second)
+    expect(room.match.tick).toBe(0)
+    await waitFor(() => clients.get(one)?.seats[2]?.connected === true)
+    restored.disconnect()
+    await waitFor(() => clients.get(one)?.seats[2]?.connected === false)
+    const closed = new Promise<string>(resolve => one.once('room:closed', notice => resolve(notice.message)))
+    game.tick(time += RECOVERY_MS)
+    expect(await closed).toContain('Ronde dibatalkan')
+    expect(game.rooms.size).toBe(0)
+  })
+
+  it('finishes one 120-second round and starts a clean rematch on two votes', async () => {
+    const { one, two, room } = await play()
+    step(ROUND_TICKS)
+    await waitFor(() => clients.get(one)?.phase === 'results' && clients.get(two)?.phase === 'results')
+    expect(clients.get(two)?.match).toEqual(clients.get(one)?.match)
+    await vote(one, 'match:rematch')
+    expect(room.phase).toBe('results')
+    await vote(two, 'match:rematch')
+    expect(room.phase).toBe('countdown')
+    expect(room.match.round).toBe(2)
+    expect(room.match.tick).toBe(0)
+    expect(room.match.chefs[2].position.x).toBe(4.5)
+    expect(room.match.priority).toBe(2)
+  })
+
+  it('resets readiness on a map change and accepts both votes for the same challenge', async () => {
+    const { one, two, first, room } = await lobby()
+    await vote(two, 'room:ready')
+    await waitFor(() => clients.get(one)?.seats[2]?.vote === true)
+    const payload = () => {
+      const snap = clients.get(one)!
+      return { id: first.id, round: snap.round, phaseEpoch: snap.phaseEpoch }
+    }
+    expect((await one.emitWithAck('room:configure', { ...payload(), kind: 'settings', settings: { ...DEFAULT_SETTINGS, map: 'frozen' } })).ok).toBe(true)
+    await waitFor(() => clients.get(two)?.settings.map === 'frozen')
+    expect(clients.get(two)?.seats[2]?.vote).toBe(false)
+    const voteWith = payload()
+    await one.emitWithAck('room:configure', { ...payload(), kind: 'challenge' })
+    await waitFor(() => Boolean(clients.get(one)?.challenge))
+    const challenge = clients.get(one)!.challenge!
+    const votes = await Promise.all([one, two].map(socket => socket.emitWithAck('room:configure', {
+      ...voteWith, kind: 'challenge-vote', challengeId: challenge.id, revision: challenge.revision, value: true,
+    })))
+    expect(votes.every(reply => reply.ok)).toBe(true)
+    expect(room.challenge?.votes).toEqual({ 1: true, 2: true })
+  })
+
+  it.each((['classic', 'coop', 'chaos', 'speed'] as const)
+    .flatMap(mode => Object.keys(MAPS).map(map => [mode as Mode, map as MapId] as const)))(
+    'shares %s and %s between two online clients', async (mode, map) => {
+      const { one, two, first, room } = await lobby()
+      const snap = clients.get(one)!
+      const changed = await one.emitWithAck('room:configure', {
+        id: first.id, round: snap.round, phaseEpoch: snap.phaseEpoch,
+        kind: 'settings', settings: { ...DEFAULT_SETTINGS, mode, map },
+      })
+      expect(changed.ok).toBe(true)
+      await waitFor(() => clients.get(two)?.settings.mode === mode && clients.get(two)?.settings.map === map)
+      await vote(one, 'room:ready')
+      await vote(two, 'room:ready')
+      step(COUNTDOWN_TICKS + 900)
+      await waitFor(() => clients.get(two)?.phase === 'playing')
+      expect(room.match.tick).toBe(900)
+      expect(clients.get(two)?.match.expansion?.settings).toEqual(clients.get(one)?.match.expansion?.settings)
+    },
+  )
+})
+
+it('maps a touch dead zone, cardinal directions and diagonals to keyboard-compatible axes', () => {
+  expect(joystickDirection(5, 4, 48)).toEqual({ horizontal: 0, vertical: 0 })
+  expect(joystickDirection(0, -30, 48)).toEqual({ horizontal: 0, vertical: -1 })
+  expect(joystickDirection(-30, 30, 48)).toEqual({ horizontal: -1, vertical: 1 })
+})
