@@ -6,6 +6,9 @@ import { CHOP_TICKS, COOK_TICKS, HZ, ITEMS, MENU, PLAYERS } from '../sim/rules'
 import { waveAt } from '../sim/wave'
 import { APRONS, EMOTES, MAPS, POWERS, type Profile } from '../sim/catalog'
 import { beachRows, heatAreas, mapWave } from '../sim/hazards'
+import { ASSEMBLY, crackPhase, flightPosition, isVoyage, perfectCook, sabotageIcon, stationsFor, throwDestination, voyageMenu } from '../sim/voyage'
+import { partyTargets, partyZone } from '../sim/party'
+import type { Direction } from '../shared/protocol'
 
 export const WIDTH = 1092
 export const HEIGHT = 660
@@ -21,6 +24,12 @@ function pixels(position: Position) {
 
 export class Presentation {
   private deck!: Phaser.GameObjects.Image
+  private readonly deckLabels: Phaser.GameObjects.Text[] = []
+  private readonly isoDeck: Phaser.GameObjects.Graphics
+  private readonly isoStations = new Map<string, { body: Phaser.GameObjects.Graphics, label: Phaser.GameObjects.Text }>()
+  private readonly flights = new Map<number, Phaser.GameObjects.Container>()
+  private readonly partyMarkers: Phaser.GameObjects.Text[] = []
+  private iso = false
   private readonly emotes: Record<PlayerId, Phaser.GameObjects.Text>
   private readonly power: Phaser.GameObjects.Text
   private readonly appearance = { 1: '', 2: '' }
@@ -38,6 +47,9 @@ export class Presentation {
 
   constructor(private readonly scene: Phaser.Scene) {
     this.drawDeck()
+    this.isoDeck = scene.add.graphics().setDepth(-1)
+    this.drawIsoDeck()
+    this.isoDeck.setVisible(false)
     this.effects = scene.add.graphics().setDepth(1)
     this.emphasis = scene.add.graphics().setDepth(2)
     this.sprites = { 1: this.chef(1), 2: this.chef(2) }
@@ -114,7 +126,7 @@ export class Presentation {
         graphics.fillStyle(0xf1f0db).fillRoundedRect(x - 4, y - 6, 21, 10, 2)
       } else if (station.kind === 'rack') {
         graphics.lineStyle(2, 0x915a35).lineBetween(x - 23, y + 16, x + 23, y + 16)
-        this.scene.add.text(x, y - 3, ITEMS[station.ingredient].icon, { fontSize: '28px' }).setOrigin(0.5)
+        this.deckLabels.push(this.scene.add.text(x, y - 3, ITEMS[station.ingredient].icon, { fontSize: '28px' }).setOrigin(0.5))
       }
     }
     if (!this.scene.textures.exists('kitchen-deck')) graphics.generateTexture('kitchen-deck', WIDTH, HEIGHT)
@@ -128,9 +140,93 @@ export class Presentation {
     graphics.fillStyle(0x2e2a20).fillRoundedRect(x - 93, y - 28, 186, 56, 10)
     graphics.fillStyle(serve ? 0x326c59 : 0x5d655a).fillRoundedRect(x - 89, y - 25, 178, 46, 7)
     graphics.lineStyle(2, serve ? 0x96ae75 : 0xa6a48a).strokeRoundedRect(x - 85, y - 21, 170, 37, 5)
-    this.scene.add.text(x, y - 1, serve ? 'LOKET SAJI' : 'TONG SAMPAH', {
+    this.deckLabels.push(this.scene.add.text(x, y - 1, serve ? 'LOKET SAJI' : 'TONG SAMPAH', {
       fontFamily: 'Trebuchet MS, sans-serif', fontSize: '18px', color: '#fff1cc', fontStyle: 'bold',
-    }).setOrigin(0.5)
+    }).setOrigin(0.5))
+  }
+
+  private project(position: Position) {
+    return this.iso ? this.isoPoint(position.x, position.y) : pixels(position)
+  }
+
+  private isoPoint(x: number, y: number) {
+    return { x: 430 + (x - y) * 38, y: 110 + (x + y) * 19 }
+  }
+
+  private tile(graphics: Phaser.GameObjects.Graphics, x: number, y: number, color: number, alpha = 1) {
+    graphics.fillStyle(color, alpha).fillPoints([
+      this.isoPoint(x, y), this.isoPoint(x + 1, y), this.isoPoint(x + 1, y + 1), this.isoPoint(x, y + 1),
+    ], true)
+  }
+
+  private drawIsoDeck() {
+    const deck = this.isoDeck
+    deck.fillStyle(0x0e5158).fillRect(0, 0, WIDTH, HEIGHT)
+    for (let row = 0; row < 23; row++) {
+      for (let column = 0; column < 21; column++) {
+        const x = column * 55 + (row % 2) * 24
+        const y = row * 29
+        deck.lineStyle(2, 0x9bcab8, 0.18).lineBetween(x, y, x + 20, y + 2)
+      }
+    }
+    const near = this.isoPoint(COLUMNS, ROWS)
+    for (const far of [this.isoPoint(COLUMNS, 0), this.isoPoint(0, ROWS)]) {
+      deck.fillStyle(0x6e4630).fillPoints([near, far, { ...far, y: far.y + 24 }, { ...near, y: near.y + 24 }], true)
+    }
+    const colors = [0xc58855, 0xd3955c, 0xdaa46b, 0xd89b63]
+    for (let y = 0; y < ROWS; y++) {
+      for (let x = 0; x < COLUMNS; x++) {
+        this.tile(deck, x, y, colors[(x * 19 + y * 11 + x * y) % colors.length])
+        const start = this.isoPoint(x, y)
+        const end = this.isoPoint(x + 1, y)
+        deck.lineStyle(1, 0x704d35, 0.46).lineBetween(start.x, start.y, end.x, end.y)
+      }
+    }
+  }
+
+  private renderIso(state: MatchState) {
+    this.deck.setVisible(!this.iso)
+    this.isoDeck.setVisible(this.iso)
+    for (const label of this.deckLabels) label.setVisible(!this.iso)
+    if (!this.iso) {
+      for (const { body, label } of this.isoStations.values()) {
+        body.setVisible(false)
+        label.setVisible(false)
+      }
+      return
+    }
+    const stations = stationsFor(state)
+    for (const [key, { body, label }] of this.isoStations) {
+      if (!stations.some(station => station.id === key)) {
+        body.setVisible(false)
+        label.setVisible(false)
+      }
+    }
+    for (const station of stations) {
+      let layer = this.isoStations.get(station.id)
+      if (!layer) {
+        const { x, y } = this.project(station.position)
+        const body = this.scene.add.graphics().setDepth(y / HEIGHT + 3)
+        const label = this.label(17).setDepth(body.depth + 0.001).setPosition(x, y - 25)
+        body.fillStyle(0x302a22, .28).fillEllipse(x, y + 6, 70, 36)
+        body.fillStyle(0x5a3d2c).fillPoints([
+          { x: x - 33, y: y - 20 }, { x, y: y - 4 }, { x: x + 33, y: y - 20 },
+          { x: x + 33, y: y - 1 }, { x, y: y + 16 }, { x: x - 33, y: y - 1 },
+        ], true)
+        body.fillStyle(station.kind === 'serve' ? 0x508773 : station.kind === 'stove' ? 0x394d46 : 0xe4b47c)
+          .fillPoints([{ x, y: y - 37 }, { x: x + 33, y: y - 20 }, { x, y: y - 4 }, { x: x - 33, y: y - 20 }], true)
+        this.isoStations.set(station.id, layer = { body, label })
+      }
+      layer.body.setVisible(true)
+      layer.label.setVisible(true)
+      const assembly = state.voyage?.assembly[station.id]
+      const name = station.kind === 'rack' ? ITEMS[station.ingredient].icon
+        : station.kind === 'stove' ? '♨' : station.kind === 'board' ? 'Potong' : station.kind === 'serve' ? 'Saji'
+          : station.kind === 'trash' ? 'Buang' : assembly ? ASSEMBLY[assembly.dish]!.parts.map(item =>
+            assembly.parts.some(part => part.item === item) ? '✓' + ITEMS[item].icon : ITEMS[item].icon).join(' ') : 'Susun'
+      layer.label.setText(name)
+      layer.label.setAlpha(station.id.startsWith('voyage-') && !voyageMenu(state).includes('burger') ? .4 : 1)
+    }
   }
 
   private drawHatch(graphics: Phaser.GameObjects.Graphics) {
@@ -217,21 +313,27 @@ export class Presentation {
     }
   }
 
-  render(state: MatchState, interactive: boolean, onlinePlayer?: PlayerId, touch = false) {
+  render(state: MatchState, interactive: boolean, onlinePlayer?: PlayerId, touch = false, aim?: Partial<Record<PlayerId, Direction>>) {
+    this.iso = isVoyage(state)
+    this.renderIso(state)
     this.emphasis.clear()
     this.drawWave(state)
     this.drawHazards(state)
     this.drawFloorItems(state)
+    this.drawFlights(state)
+    this.drawParty(state)
     this.drawStove(state)
     const separation = Phaser.Math.Distance.BetweenPoints(state.chefs[1].position, state.chefs[2].position)
     const offset = Math.max(0, 17 - separation * 40)
     for (const player of PLAYERS) {
       const chef = state.chefs[player]
       const shown = state.expansion?.settings.mode !== 'practice' || player === 1
-      this.sprites[player].setVisible(shown)
-      const feet = pixels(chef.position)
+      const fallen = state.voyage?.falls[player]
+      this.sprites[player].setVisible(shown && !fallen)
+      const feet = this.project(chef.position)
       const x = feet.x + offset * (player === 1 ? -1 : 1)
       const y = feet.y
+      if (fallen) this.emphasis.lineStyle(4, COLORS[player], 1).strokeCircle(x, y, 21)
       const art = this.sprites[player].getAt<Phaser.GameObjects.Graphics>(0)
       this.sprites[player].getAt<Phaser.GameObjects.Text>(1)
         .setText((player === 1 ? '● P1' : '◆ P2') + (this.wardrobe[player]?.name ? ' · ' + this.wardrobe[player]?.name : '')
@@ -247,9 +349,21 @@ export class Presentation {
       const moved = this.sprites[player].x !== x || this.sprites[player].y !== y
       art.y = chef.chopping ? Math.sin(state.tick * 0.6) * 2 : interactive && moved ? Math.sin(state.tick * 0.45) * 2 : 0
       this.sprites[player].setPosition(x, y)
+      this.sprites[player].setDepth(this.iso ? 3 + (y + 1) / HEIGHT : 5)
       this.held[player].setVisible(Boolean(chef.held)).setPosition(x + (player === 1 ? -20 : 20), y - 20)
       if (chef.held) this.held[player].getAt<Phaser.GameObjects.Text>(1).setText(ITEMS[chef.held].icon)
       const ownControls = shown && interactive && (onlinePlayer === undefined || onlinePlayer === player)
+      const direction = aim?.[player]
+      if (ownControls && this.iso && chef.held && direction && (direction.horizontal || direction.vertical)) {
+        const end = this.project(throwDestination(state, player, direction.horizontal + direction.vertical * 2,
+          -direction.horizontal + direction.vertical * 2))
+        for (let marker = 1; marker < 8; marker++) {
+          const length = marker / 8
+          this.emphasis.fillStyle(COLORS[player], .8).fillCircle(feet.x + (end.x - feet.x) * length,
+            feet.y + (end.y - feet.y) * length - Math.sin(Math.PI * length) * 42, 3)
+        }
+        this.emphasis.lineStyle(2, COLORS[player]).strokeEllipse(end.x, end.y, 26, 14)
+      }
       const target = ownControls ? chooseTarget(state, player) : null
       this.prompts[player].setVisible(!touch && (Boolean(target) || Boolean(chef.chopping && ownControls)))
       const promptOffset = separation < 1.8 && player === 2 ? 64 : 44
@@ -258,12 +372,28 @@ export class Presentation {
         this.prompts[player].setText('Memotong…')
         this.progress(x, y - 43, 35, 1 - (chef.chopping.finishAt - state.tick) / CHOP_TICKS, COLORS[player])
       } else if (target) {
-        const at = pixels(target.position)
+        const at = this.project(target.position)
         const actionable = 'action' in target
         this.prompts[player].setText((actionable ? (onlinePlayer ? 'E / K' : player === 1 ? 'E' : 'K') + ' · ' : '') + target.label)
         const radius = player === 1 ? 30 : 26
         this.emphasis.lineStyle(3, COLORS[player], actionable ? 0.98 : 0.45)
           .strokeRoundedRect(at.x - radius, at.y - radius, radius * 2, radius * 2, 8)
+      }
+      const party = state.party
+      const prep = state.voyage?.prep[player]
+        ?? (party && (party.game === 'chop' || party.tieBreak) ? { starts: party.timing[player] } : undefined)
+      if (shown && this.iso && prep) {
+        const width = 65
+        const left = x - width / 2
+        const top = y - 52
+        const fraction = Phaser.Math.Clamp((state.tick - prep.starts) / 72, 0, 1)
+        const relaxed = state.expansion?.settings.relaxed
+        const start = (relaxed ? 21 : 27) / 72
+        const end = (relaxed ? 51 : 45) / 72
+        this.emphasis.fillStyle(0x493334).fillRoundedRect(left, top, width, 9, 2)
+        this.emphasis.fillStyle(0xe5b167).fillRect(left + width / 6, top, width * (relaxed ? 54 : 48) / 72, 9)
+        this.emphasis.fillStyle(0x78ddb4).fillRect(left + width * start, top, width * (end - start), 9)
+        this.emphasis.fillStyle(0xffffff).fillRect(left + width * fraction, top - 2, 3, 13)
       }
       const message = this.messages[player]
       const messageOffset = separation < 1.8 && player === 2 ? 74 : 51
@@ -284,14 +414,16 @@ export class Presentation {
     this.stove.setVisible(occupied)
     this.fire.setVisible(occupied)
     if (!occupied) return
-    const ready = state.tick > stove.readyAt
+    const ready = state.tick >= stove.readyAt
     const color = COLORS[stove.owner]
     const remaining = Math.ceil((stove.burnAt - state.tick) / HZ)
     this.stove.setColor(stove.owner === 1 ? '#a9f4e6' : '#ffd0b3')
-      .setText('P' + stove.owner + (ready ? ' · Angkat ' + Math.max(1, remaining) + ' dtk' : ' · Memasak'))
+      .setText(perfectCook(state) ? '★ Angkat sekarang' : 'P' + stove.owner + (ready ? ' · Angkat ' + Math.max(1, remaining) + ' dtk' : ' · Memasak'))
+    const center = this.project({ x: 7.5, y: 4.5 })
+    this.stove.setPosition(center.x, center.y - 49)
+    this.fire.setPosition(center.x, center.y - 12)
     this.fire.setText(ready ? ITEMS[stove.dish].icon : '♨')
       .setAlpha(ready && remaining <= 1 && Math.floor(state.tick / 15) % 2 ? 0.6 : 1)
-    const center = pixels({ x: 7.5, y: 4.5 })
     this.progress(center.x, center.y + 17, 38, ready
       ? (stove.burnAt - state.tick) / COOK_TICKS : 1 - (stove.readyAt - state.tick) / COOK_TICKS, color)
   }
@@ -302,7 +434,7 @@ export class Presentation {
       active.add(item.id)
       const sprite = this.floor.get(item.id) ?? this.itemBadge(item.item, 17).setDepth(3)
       this.floor.set(item.id, sprite)
-      const { x, y } = pixels(item.position)
+      const { x, y } = this.project(item.position)
       sprite.setPosition(x, y).setAlpha(Phaser.Math.Clamp((item.expiresAt - state.tick) / HZ, 0.24, 1))
     }
     for (const [id, sprite] of this.floor) {
@@ -312,10 +444,53 @@ export class Presentation {
     }
   }
 
+  private drawFlights(state: MatchState) {
+    const active = new Set<number>()
+    for (const flight of state.voyage?.flights ?? []) {
+      const fraction = Phaser.Math.Clamp((state.tick - flight.start) / (flight.end - flight.start), 0, 1)
+      const sprite = this.flights.get(flight.id) ?? this.itemBadge(flight.item, 18).setDepth(7)
+      this.flights.set(flight.id, sprite)
+      active.add(flight.id)
+      const spot = this.project(flightPosition(flight, state.tick))
+      this.emphasis.fillStyle(0x132922, .5).fillEllipse(spot.x, spot.y, 24, 13)
+      sprite.setPosition(spot.x, spot.y - 13 - Math.sin(fraction * Math.PI) * 55)
+    }
+    for (const [id, sprite] of this.flights) {
+      if (!active.has(id)) {
+        sprite.destroy()
+        this.flights.delete(id)
+      }
+    }
+  }
+
+  private drawParty(state: MatchState) {
+    const targets = partyTargets(state)
+    for (let index = 0; index < targets.length; index++) {
+      const target = targets[index]
+      const { x, y } = this.project(target.position)
+      const label = this.partyMarkers[index] ??= this.label(26).setDepth(7)
+      label.setVisible(true).setPosition(x, y - 14).setText(target.icon)
+    }
+    for (let index = targets.length; index < this.partyMarkers.length; index++) this.partyMarkers[index].setVisible(false)
+    const party = state.party
+    if (party && !party.tieBreak && (party.game === 'standing' || party.game === 'lava')) {
+      const center = this.project(partyZone(state))
+      const radius = party.game === 'standing' ? Math.max(1.8, 4.9 - state.tick / (20 * HZ)) : 2.7
+      this.effects.fillStyle(0x91e0aa, .44).fillEllipse(center.x, center.y, 108 * radius, 54 * radius)
+      this.effects.lineStyle(3, 0xa4e0b4).strokeEllipse(center.x, center.y, 108 * radius, 54 * radius)
+    }
+  }
+
   private drawWave(state: MatchState) {
     this.effects.clear()
     const wave = state.tick > 0 ? state.expansion ? mapWave(state, state.tick - 1) : waveAt(state.round, state.tick - 1) : null
     if (!wave) return
+    if (this.iso) {
+      const start = this.project({ x: wave.direction === 1 ? 5 : 10, y: HATCH.y })
+      const end = this.project({ x: wave.direction === 1 ? 10 : 5, y: HATCH.y })
+      this.effects.lineStyle(14, wave.phase === 'tilt' ? 0x80d9cb : 0xf8ca64, .5).lineBetween(start.x, start.y, end.x, end.y)
+      return
+    }
     const { x, y } = pixels(HATCH)
     const { direction } = wave
     const width = TILE * 7
@@ -343,8 +518,48 @@ export class Presentation {
     const wave = mapWave(state)
     const active = wave?.phase === 'tilt'
     this.deck.setTint(map === 'pirate' ? 0xffffff : MAPS[map].color + (map === 'frozen' ? 0x191919 : 0x111111))
-    this.power.setVisible(Boolean(exp?.power && exp.phase === 'regular'))
+    const crate = state.voyage?.crate
+    this.power.setVisible(Boolean((exp?.power || crate) && exp?.phase === 'regular'))
     if (!exp || exp.phase !== 'regular') return
+    if (this.iso) {
+      const crack = crackPhase(state)
+      if (crack) for (let row = 2; row < 7; row++) this.tile(this.effects, 7, row, crack === 'active' ? 0x0d4c53 : 0xf3b44d, .9)
+      if (exp.power) {
+        const at = this.project(exp.power.position)
+        this.power.setPosition(at.x, at.y).setText(state.tick < exp.power.appears ? '✧' : POWERS[exp.power.kind].icon)
+      } else if (crate) {
+        const at = this.project(crate.position)
+        this.power.setPosition(at.x, at.y).setText(state.tick < crate.appears ? '✧' : sabotageIcon(crate.kind))
+      }
+      const trap = state.voyage?.trap
+      if (trap) {
+        const at = this.project(trap.position)
+        this.effects.lineStyle(3, 0xffdc81).strokeEllipse(at.x, at.y, 38, 25)
+      }
+      if (map === 'ghost' && active) {
+        this.effects.fillStyle(0x30243c, .5).fillPoints([
+          this.isoPoint(0, 0), this.isoPoint(COLUMNS, 0), this.isoPoint(COLUMNS, ROWS), this.isoPoint(0, ROWS),
+        ], true)
+      }
+      const hazard = state.voyage?.hazard
+      if (hazard) {
+        const at = this.project(hazard.at)
+        const warning = state.tick < hazard.starts
+        const wide = hazard.kind === 'flood' ? 220 : 107
+        this.effects.fillStyle(warning ? 0xfbc761 : hazard.kind === 'holes' ? 0x0e5158 : 0xb75038, .72)
+          .fillEllipse(at.x, at.y, wide, wide / 2)
+        this.effects.lineStyle(3, warning ? 0xffdf99 : 0xffad84).strokeEllipse(at.x, at.y, wide, wide / 2)
+      }
+      const carry = state.voyage?.carry
+      if (carry && !carry.delivered) {
+        const at = this.project(carry.at)
+        const target = this.project(carry.destination)
+        this.effects.lineStyle(4, 0x95f5b1).strokeEllipse(target.x, target.y, 64, 31)
+        this.emphasis.fillStyle(0x6d482b).fillRoundedRect(at.x - 20, at.y - 23, 40, 31, 5)
+        this.emphasis.lineStyle(3, 0xffd885).strokeRect(at.x - 18, at.y - 21, 36, 25)
+      }
+      return
+    }
     if (map === 'frozen') {
       this.effects.fillStyle(0xb6effd, 0.33)
       if (active) this.effects.fillRect(LEFT, TOP, COLUMNS * TILE, ROWS * TILE)

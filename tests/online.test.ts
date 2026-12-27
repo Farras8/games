@@ -244,6 +244,37 @@ describe('online room', () => {
       expect(clients.get(two)?.match.expansion?.settings).toEqual(clients.get(one)?.match.expansion?.settings)
     },
   )
+
+  it('starts Selat Kembar on two clients and applies a duplicated throw only once', async () => {
+    const { one, two, first, room } = await lobby()
+    const snap = clients.get(one)!
+    expect(snap.voyageRules).toBe(true)
+    expect((await one.emitWithAck('room:configure', {
+      id: first.id, round: snap.round, phaseEpoch: snap.phaseEpoch,
+      kind: 'settings', settings: { ...DEFAULT_SETTINGS, mode: 'duet', relaxed: true },
+    })).ok).toBe(true)
+    await waitFor(() => clients.get(two)?.settings.mode === 'duet')
+    await vote(one, 'room:ready')
+    await vote(two, 'room:ready')
+    step(COUNTDOWN_TICKS)
+    await waitFor(() => clients.get(two)?.phase === 'playing' && clients.get(one)?.phase === 'playing')
+    room.match.chefs[1].held = 'fish'
+    room.match.chefs[1].position = { x: 6.5, y: 6.5 }
+    const active = clients.get(one)!
+    const request = {
+      id: active.id, round: active.round, generation: active.generation,
+      actionId: randomUUID(), kind: 'throw', direction: { horizontal: 1, vertical: 0 },
+    } as const
+    one.emit('input:action', request)
+    one.emit('input:action', request)
+    await flush()
+    step(6)
+    expect(room.match.voyage?.flights).toHaveLength(1)
+    room.broadcast(time)
+    await waitFor(() => clients.get(two)?.match.voyage?.flights.length === 1)
+    expect(room.match.chefs[1].held).toBeNull()
+    expect(clients.get(two)?.match.voyage?.flights[0].item).toBe('fish')
+  })
 })
 
 it('maps a touch dead zone, cardinal directions and diagonals to keyboard-compatible axes', () => {

@@ -10,13 +10,15 @@ import { OnlineGame } from '../online/game'
 import { CHAOS, DEFAULT_SETTINGS, MAPS, POWERS, SOCIAL_CHALLENGES, TEAM_CHALLENGES, type Chaos, type MapId, type Power } from '../sim/catalog'
 import { startCaptain, startChaos } from '../sim/expansion'
 import { applyPower, resetMotion } from '../sim/hazards'
-import { newSeries, recordRound } from '../sim/series'
+import { newSeries, recordRound, settingsForRound } from '../sim/series'
 import { LobbyEditor, button, challengeProgress, challengeText, element, field, saveProfile, select, storedProfile, type Change, type Setup } from './lobby'
 import { EmoteControls } from './emotes'
 import { openResultCard } from './result-card'
 import { chooseTarget } from '../sim/interaction'
 import type { Controls, Dish } from '../sim/model'
 import { MENU } from '../sim/rules'
+import { LocalTouch } from './local-touch'
+import { CAMPAIGN, campaignActive, campaignBoss, campaignStars } from '../sim/voyage-campaign'
 
 type Screen = 'ready' | 'countdown' | 'playing' | 'paused' | 'confirm' | 'results'
 
@@ -39,10 +41,14 @@ export class GameScene extends Phaser.Scene {
   private series = newSeries()
   private practiceMap?: MapId
   private practiceArcade = true
+  private voyagePractice = false
   private practiceDish: Dish = 'pickle'
   private endVotes = { 1: false, 2: false }
   private nextVotes: Record<PlayerId, boolean> | null = null
   private emotes!: EmoteControls
+  private localTouch!: LocalTouch
+  private layoutIssue = ''
+  private continueVotes = { 1: false, 2: false }
   private pendingEmotes: Partial<Record<PlayerId, number>> = {}
   private deciderDialog = -1
 
@@ -54,7 +60,8 @@ export class GameScene extends Phaser.Scene {
     const events = new AbortController()
     const { signal } = events
     this.keyboard = new Keyboard(code => this.press(code), () => this.hud.guide.open || this.editor.dialog.open
-      || element<HTMLDialogElement>('result-card').open || Boolean(this.online?.keyboardSuspended))
+      || element<HTMLDialogElement>('result-card').open || Boolean(this.online?.keyboardSuspended),
+    () => this.online?.mode === 'online' ? this.online.voyageActive : Boolean(this.state.voyage))
     this.hud = new Hud({
       ready: player => this.toggleReady(player),
       togglePause: () => this.togglePause(),
@@ -66,6 +73,9 @@ export class GameScene extends Phaser.Scene {
       },
     }, signal)
     this.presentation = new Presentation(this)
+    this.localTouch = new LocalTouch(signal, player => this.toggleReady(player), player => {
+      this.pendingEmotes[player] = this.setup.profiles[player].emote
+    })
     this.goHome()
     this.online = new OnlineGame(this.hud, this.keyboard, this.presentation, this.effects, this.editor, practice => {
       this.practiceMap = practice
@@ -105,9 +115,20 @@ export class GameScene extends Phaser.Scene {
     const delta = this.lastFrame ? now - this.lastFrame : 0
     this.lastFrame = now
     if (this.online.mode !== 'local') {
+      if (!this.localTouch.root.hidden) this.localTouch.hide()
+      if (this.layoutIssue) {
+        this.layoutIssue = ''
+        element('local-turn').hidden = true
+      }
       if (!this.online.onlineEmotesActive && this.emotes.openPlayer) this.emotes.close()
       this.online.update(delta, this.emotes.openPlayer !== null)
       return
+    }
+    const issue = this.online.localTouchIssue
+    if (issue !== this.layoutIssue) {
+      this.layoutIssue = issue
+      if (issue && this.isRunning()) this.pause(true)
+      this.render()
     }
     if (this.screen === 'ready') {
       this.hud.previewKeys(key => this.keyboard.isDown(key))
@@ -151,7 +172,7 @@ export class GameScene extends Phaser.Scene {
       return
     }
     const neutral: Controls = { horizontal: 0, vertical: 0, interactPressed: false, dropPressed: false }
-    const input = this.practiceMap ? { 1: this.online.practiceInput(), 2: neutral } : this.keyboard.consume()
+    const input = this.practiceMap ? { 1: this.online.practiceInput(), 2: neutral } : this.localTouch.consume(this.keyboard.consume())
     for (const player of [1, 2] as const) {
       if (this.emotes.openPlayer === player || (this.practiceMap && this.emotes.openPlayer)) input[player] = { ...neutral }
       input[player].emote = this.pendingEmotes[player]
@@ -198,14 +219,14 @@ export class GameScene extends Phaser.Scene {
   }
 
   private toggleReady(player: PlayerId) {
-    if (this.screen !== 'ready') return
+    if (this.screen !== 'ready' || this.online.localTouchIssue) return
     this.effects.unlock()
     this.ready[player] = !this.ready[player]
     if (this.ready[1] && this.ready[2]) {
       if (this.setup.challenge && !(this.setup.challenge.votes[1] && this.setup.challenge.votes[2])) this.setup.challenge = null
       this.beginRound(1)
     } else {
-      this.hud.showReady(this.ready)
+      this.hud.showReady(this.ready, this.online.usesTouch)
       this.render()
     }
   }
@@ -213,7 +234,8 @@ export class GameScene extends Phaser.Scene {
   private beginRound(round: number) {
     this.effects.unlock()
     this.state = createMatch(round, this.practiceMap
-      ? { ...DEFAULT_SETTINGS, mode: 'practice', map: this.practiceMap, arcade: this.practiceArcade } : this.setup.settings)
+      ? { ...DEFAULT_SETTINGS, mode: 'practice', map: this.practiceMap, arcade: this.practiceArcade || this.voyagePractice,
+        voyagePractice: this.voyagePractice } : settingsForRound(this.series, this.setup.settings), undefined, this.setup.profiles)
     if (this.state.expansion) this.state.expansion.practiceDish = this.practiceDish
     this.endVotes = { 1: false, 2: false }
     this.nextVotes = null
@@ -276,12 +298,28 @@ export class GameScene extends Phaser.Scene {
 
   private showPause(automatic = false) {
     this.screen = 'paused'
+    this.continueVotes = { 1: false, 2: false }
     this.resetClock()
     this.hud.pause.disabled = false
+    this.pauseMenu(automatic)
+  }
+
+  private pauseMenu(automatic = false) {
     const options = [
       { label: 'Lanjut', run: () => this.resume() },
       { label: 'Panduan', run: () => this.openGuide() },
     ]
+    if (this.online.usesTouch && !this.practiceMap) {
+      options.splice(0, 1, ...([1, 2] as const).map(player => ({
+        label: 'P' + player + (this.continueVotes[player] ? ' siap ✓' : ' Lanjut'),
+        run: () => {
+          this.continueVotes[player] = !this.continueVotes[player]
+          if (this.continueVotes[1] && this.continueVotes[2]) this.resume()
+          else this.pauseMenu()
+        },
+      })))
+    }
+    options.push({ label: 'Pengaturan Kontrol', run: () => this.openLocalControls() })
     if (this.practiceMap) options.push({ label: 'Alat Latihan', run: () => this.trainingTools() },
       { label: 'Ulangi', run: () => this.beginRound(1) },
       { label: this.online.trainingInRoom ? 'Kembali ke Lobi' : 'Beranda', run: () => this.online.exitPractice() })
@@ -300,6 +338,8 @@ export class GameScene extends Phaser.Scene {
   }
 
   private resume() {
+    if (this.online.localTouchIssue) return
+    if (this.online.usesTouch && !this.practiceMap && !(this.continueVotes[1] && this.continueVotes[2])) return
     this.effects.unlock()
     this.screen = this.previous
     this.resetClock()
@@ -313,6 +353,11 @@ export class GameScene extends Phaser.Scene {
     this.render()
   }
 
+  private openLocalControls() {
+    this.editor.content.replaceChildren(...this.online.controlFields(), ...this.localTouch.sizeFields())
+    this.editor.dialog.showModal()
+  }
+
   private goHome() {
     this.screen = 'ready'
     this.state = createMatch(1, this.setup.settings)
@@ -322,7 +367,7 @@ export class GameScene extends Phaser.Scene {
     element('local-rules').hidden = false
     this.resetClock()
     this.presentation.reset()
-    this.hud.showReady(this.ready)
+    this.hud.showReady(this.ready, this.online?.usesTouch)
     this.render()
   }
 
@@ -330,8 +375,9 @@ export class GameScene extends Phaser.Scene {
     this.screen = 'results'
     this.resetClock()
     recordRound(this.series, this.state, this.setup.settings)
+    const next = (this.setup.settings.level ?? 0) + 1
     this.hud.showResults(this.state, () => {
-      if (this.setup.settings.bestOf === 3) {
+      if (this.setup.settings.bestOf === 3 || this.setup.settings.partySeries) {
         this.nextVotes = { 1: false, 2: false }
         this.confirmNext()
       } else this.nextRound()
@@ -339,6 +385,11 @@ export class GameScene extends Phaser.Scene {
       series: this.series, profiles: this.setup.profiles,
       card: () => openResultCard(this.state, this.setup.profiles, this.series),
       rules: () => { this.setup.challenge = null; this.series = newSeries(this.series.bestTeam); this.goHome(); this.editor.open(this.setup, this.changeLocal) },
+      next: campaignActive(this.state) && campaignStars(this.state) > 0 && CAMPAIGN[next] ? () => {
+        this.setup.settings = { ...this.setup.settings, level: next, map: CAMPAIGN[next].map }
+        this.series = newSeries(this.series.bestTeam)
+        this.goHome()
+      } : undefined,
       challenge: challengeText(this.setup.settings, this.setup.challenge),
     })
   }
@@ -367,6 +418,7 @@ export class GameScene extends Phaser.Scene {
     this.accumulator = 0
     this.lastFrame = performance.now()
     this.keyboard.clear()
+    this.localTouch.clear()
     resetMotion(this.state)
     this.pendingEmotes = {}
     this.emotes?.close()
@@ -417,7 +469,16 @@ export class GameScene extends Phaser.Scene {
       this.editor.dialog.close()
       this.resume()
     }
+    const voyage = document.createElement('input')
+    voyage.type = 'checkbox'
+    voyage.checked = this.voyagePractice
+    voyage.onchange = () => {
+      this.voyagePractice = voyage.checked
+      this.editor.dialog.close()
+      this.beginRound(1)
+    }
     this.editor.content.replaceChildren(field('Ganti Map', map), field('Resep latihan', dish), field('Paket Arcade', arcade),
+      field('Latihan Selat Kembar', voyage),
       ...Object.entries(POWERS).map(([key, value]) => button(value.icon + ' ' + value.name, () => apply(key as Power))),
       button('Pesanan kapten', () => { startCaptain(this.state, exp, []); this.editor.dialog.close(); this.resume() }),
       button('Uji es lawan', () => {
@@ -446,25 +507,37 @@ export class GameScene extends Phaser.Scene {
     let practiceStatus = ''
     if (exp && this.practiceMap) {
       const dish = exp.practiceDish
-      const recipe = { pickle: 'timun', grilledFish: 'ikan', shrimpSatay: 'udang' }
+      const recipe: Partial<Record<Dish, string>> = { pickle: 'timun', grilledFish: 'ikan', shrimpSatay: 'udang' }
       const stove = this.state.stove
       const task = chef.held === dish ? 'Antar ke loket saji'
         : chef.held === 'cucumber' || chef.held === 'shrimp' ? 'Potong bahan di talenan'
           : chef.held === 'fish' || chef.held === 'skeweredShrimp' ? 'Masukkan bahan ke kompor'
             : chef.held ? chooseTarget(this.state, 1)?.label ?? 'Taruh bahan untuk mencoba resep ini'
               : stove.kind === 'occupied' ? stove.readyAt <= this.state.tick ? 'Angkat hasil dari kompor' : 'Tunggu masakan matang'
-                : 'Ambil ' + recipe[dish] + ' dari rak'
-      practiceStatus = MENU[dish].name + ' · ' + task
+                : 'Ambil ' + (recipe[dish] ?? 'bahan') + ' dari rak'
+      practiceStatus = this.voyagePractice ? 'Latihan Selat Kembar · Coba timing, susun burger atau lempar bahan' : MENU[dish].name + ' · ' + task
     }
     const challenge = challengeProgress(this.state, this.setup.challenge)
     this.hud.render(this.state, practiceStatus || challenge || status[this.screen], this.screen === 'ready', this.setup.profiles, this.series)
     this.presentation.setProfiles(this.setup.profiles)
-    this.presentation.render(this.state, this.screen === 'playing' && !countdown, this.practiceMap ? 1 : undefined, this.online?.practiceTouch)
+    const twoSticks = this.online?.mode === 'local' && !this.practiceMap && this.online.usesTouch
+    const issue = this.online?.mode === 'local' ? this.online.localTouchIssue : ''
+    document.querySelector('.app')!.classList.toggle('local-touch-layout', Boolean(twoSticks && !issue))
+    const turn = element('local-turn')
+    turn.hidden = !issue
+    turn.textContent = issue
+    this.localTouch.render(this.state, Boolean(twoSticks && !issue), this.screen === 'playing' && !countdown,
+      this.screen === 'ready' ? this.ready : undefined)
+    this.presentation.render(this.state, this.screen === 'playing' && !countdown, this.practiceMap ? 1 : undefined,
+      Boolean(this.online?.practiceTouch || twoSticks), this.practiceMap ? { 1: this.online?.aimDirection }
+        : { 1: this.localTouch.aimDirection(1) ?? this.keyboard.aimDirection(1),
+          2: this.localTouch.aimDirection(2) ?? this.keyboard.aimDirection(2) })
     if (this.practiceMap) this.online?.renderPractice(this.state, this.screen === 'playing')
     const end = element<HTMLButtonElement>('end-series')
-    end.hidden = !exp?.deciding || this.screen !== 'playing'
+    const finishLevel = campaignActive(this.state) && !campaignBoss(this.state) && campaignStars(this.state) > 0
+    end.hidden = (!exp?.deciding && !finishLevel) || this.screen !== 'playing'
     if (!end.hidden && exp) {
-      end.textContent = 'Akhiri sebagai Seri'
+      end.textContent = finishLevel ? 'Selesaikan Level' : 'Akhiri sebagai Seri'
       end.onclick = () => {
         this.pause(false)
         const options = ([1, 2] as const).map(player => button('P' + player + ' Setuju', () => {

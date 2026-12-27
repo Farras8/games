@@ -1,4 +1,8 @@
 import type { Direction } from '../shared/protocol'
+import type { MatchState, PlayerId } from '../sim/model'
+import { hasUltimate } from '../sim/voyage'
+
+export type TouchAction = 'interact' | 'drop' | 'dash' | 'ultimate'
 
 const NEUTRAL: Direction = { horizontal: 0, vertical: 0 }
 const DIRECTIONS: readonly Direction[] = [
@@ -16,13 +20,23 @@ export function joystickDirection(x: number, y: number, radius: number): Directi
 export class TouchControls {
   direction = NEUTRAL
   private pointer: number | null = null
-  private readonly stick = document.querySelector<HTMLElement>('#joystick')!
-  private readonly knob = this.stick.firstElementChild as HTMLElement
-  private readonly action = document.querySelector<HTMLButtonElement>('#touch-action')!
-  private readonly drop = document.querySelector<HTMLButtonElement>('#touch-drop')!
-  private readonly dash = document.querySelector<HTMLButtonElement>('#touch-dash')!
+  private dropPointer: { id: number, at: number } | null = null
+  private canThrow = false
+  private readonly stick: HTMLElement
+  private readonly knob: HTMLElement
+  private readonly action: HTMLButtonElement
+  private readonly drop: HTMLButtonElement
+  private readonly dash: HTMLButtonElement
+  private readonly ultimate: HTMLButtonElement
 
-  constructor(signal: AbortSignal, active: () => boolean, move: () => void, action: (kind: 'interact' | 'drop' | 'dash') => void) {
+  constructor(signal: AbortSignal, active: () => boolean, move: () => void, action: (kind: TouchAction) => void,
+    panel = document.querySelector<HTMLElement>('#touch-controls')!, throwItem: (direction: Direction) => void = () => {}) {
+    this.stick = panel.querySelector<HTMLElement>('[data-stick]')!
+    this.knob = this.stick.firstElementChild as HTMLElement
+    this.action = panel.querySelector<HTMLButtonElement>('[data-action]')!
+    this.drop = panel.querySelector<HTMLButtonElement>('[data-drop]')!
+    this.dash = panel.querySelector<HTMLButtonElement>('[data-dash]')!
+    this.ultimate = panel.querySelector<HTMLButtonElement>('[data-ultimate]')!
     this.stick.addEventListener('pointerdown', event => {
       if (!active() || this.pointer !== null || event.button !== 0) return
       event.preventDefault()
@@ -43,13 +57,38 @@ export class TouchControls {
         move()
       }, { signal })
     }
-    const press = (kind: 'interact' | 'drop' | 'dash') => (event: PointerEvent | MouseEvent) => {
+    const press = (kind: TouchAction) => (event: PointerEvent | MouseEvent) => {
       if (active() && event.button === 0) action(kind)
     }
-    for (const [button, kind] of [[this.action, 'interact'], [this.drop, 'drop'], [this.dash, 'dash']] as const) {
-      button.addEventListener('pointerdown', press(kind), { signal })
+    for (const [button, kind] of [[this.action, 'interact'], [this.drop, 'drop'], [this.dash, 'dash'], [this.ultimate, 'ultimate']] as const) {
+      button.addEventListener('pointerdown', event => {
+        if (kind !== 'drop' || !this.canThrow) {
+          press(kind)(event)
+        } else if (active() && event.button === 0 && !this.dropPointer) {
+          this.dropPointer = { id: event.pointerId, at: performance.now() }
+          button.setPointerCapture(event.pointerId)
+          move()
+        }
+      }, { signal })
       button.addEventListener('click', event => { if (event.detail === 0) press(kind)(event) }, { signal })
       button.addEventListener('contextmenu', event => event.preventDefault(), { signal })
+    }
+    this.drop.addEventListener('pointerup', event => {
+      if (this.dropPointer?.id !== event.pointerId) return
+      const held = performance.now() - this.dropPointer.at
+      this.dropPointer = null
+      if (active()) {
+        if (held < 250) action('drop')
+        else if (this.direction.horizontal || this.direction.vertical) throwItem(this.direction)
+      }
+      move()
+    }, { signal })
+    for (const type of ['pointercancel', 'lostpointercapture'] as const) {
+      this.drop.addEventListener(type, event => {
+        if (this.dropPointer?.id !== event.pointerId) return
+        this.dropPointer = null
+        move()
+      }, { signal })
     }
   }
 
@@ -69,6 +108,18 @@ export class TouchControls {
     if (pointer !== null && this.stick.hasPointerCapture(pointer)) this.stick.releasePointerCapture(pointer)
     this.direction = NEUTRAL
     this.knob.style.translate = ''
+    const drop = this.dropPointer?.id
+    this.dropPointer = null
+    if (drop !== undefined && this.drop.hasPointerCapture(drop)) this.drop.releasePointerCapture(drop)
+  }
+
+  get aiming() { return this.dropPointer !== null }
+  get aimDirection() { return this.aiming ? this.direction : undefined }
+
+  throwing(enabled: boolean) {
+    this.canThrow = enabled
+    const label = enabled ? 'Taruh / Lempar' : 'Taruh'
+    if (this.drop.textContent !== label) this.drop.textContent = label
   }
 
   label(text: string, canDrop: boolean, chopping: boolean) {
@@ -82,5 +133,14 @@ export class TouchControls {
     this.dash.disabled = ticks > 0
     const label = ticks > 0 ? String(Math.ceil(ticks / 60)) : '⚡'
     if (this.dash.textContent !== label) this.dash.textContent = label
+  }
+
+  ultimateLabel(state: MatchState, player: PlayerId) {
+    this.ultimate.hidden = !hasUltimate(state)
+    if (this.ultimate.hidden) return
+    const effect = state.voyage!.effects[player]
+    this.ultimate.disabled = effect.meter < 100 || effect.ready > state.tick
+    const label = '★ ' + effect.meter + '%'
+    if (this.ultimate.textContent !== label) this.ultimate.textContent = label
   }
 }

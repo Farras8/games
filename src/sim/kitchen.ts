@@ -5,7 +5,7 @@ import { DISHES, HZ, MENU, PLAYERS } from './rules'
 export function score(state: MatchState, player: PlayerId) {
   if (state.expansion) return state.expansion.transactions
     .reduce((sum, entry) => sum + (entry.player === player ? entry.points : 0), 0)
-  return DISHES.reduce((sum, dish) => sum + state.chefs[player].served[dish] * MENU[dish].points, 0)
+  return DISHES.reduce((sum, dish) => sum + (state.chefs[player].served[dish] ?? 0) * MENU[dish].points, 0)
 }
 
 export function finishProcesses(state: MatchState, events: MatchEvent[]) {

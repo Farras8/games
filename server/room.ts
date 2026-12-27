@@ -2,11 +2,12 @@ import { randomBytes, randomInt } from 'node:crypto'
 import type { Socket } from 'socket.io'
 import { createMatch, result, stepMatch } from '../src/sim/match'
 import { DEFAULT_SETTINGS, cleanProfile, defaultProfile, parseSettings, SOCIAL_CHALLENGES, TEAM_CHALLENGES, type Challenge, type Settings } from '../src/sim/catalog'
-import { newSeries, recordRound } from '../src/sim/series'
+import { newSeries, recordRound, settingsForRound } from '../src/sim/series'
 import { resetMotion } from '../src/sim/hazards'
 import type { ActionHint } from '../src/sim/interaction'
 import type { FrameInput, PlayerId } from '../src/sim/model'
 import { COUNTDOWN_TICKS, HZ, PLAYERS } from '../src/sim/rules'
+import { CAMPAIGN, campaignActive, campaignBoss, campaignStars } from '../src/sim/voyage-campaign'
 import {
   MOVE_LEASE_MS, RECOVERY_MS,
   type Action, type ActionResult, type Availability, type ClientEvents, type Direction,
@@ -29,6 +30,8 @@ type Seat = {
   available: Availability
   movement: Direction & { sequence: number }
   movedAt: number
+  nextProbe: number
+  latency: number[]
   queue: Action[]
   actions: Map<string, ActionResult | null>
 }
@@ -57,12 +60,14 @@ export class Room {
   attach(player: PlayerId, socket: Peer, now: number, previous?: Seat): Session {
     const seat: Seat = previous ?? {
       token: randomBytes(32).toString('hex'), available: 'hidden', vote: false,
-      movement: { ...NEUTRAL, sequence: 0 }, movedAt: 0, queue: [], actions: new Map(), socket: null, until: null,
+      movement: { ...NEUTRAL, sequence: 0 }, movedAt: 0, nextProbe: 0, latency: [], queue: [], actions: new Map(), socket: null, until: null,
     }
     seat.socket = socket
     seat.available = 'hidden'
     seat.until = null
     seat.vote = false
+    seat.nextProbe = 0
+    seat.latency = []
     this.seats[player] = seat
     if (this.phase === 'lobby') this.activity = now
     return { id: this.id, code: this.code, token: seat.token, player }
@@ -74,7 +79,7 @@ export class Room {
       return seat && { connected: Boolean(seat.socket), vote: seat.vote, available: seat.available, until: seat.until }
     }
     const snapshot: RoomSnapshot = {
-      id: this.id, code: this.code, revision: ++this.revision,
+      id: this.id, code: this.code, revision: ++this.revision, voyageRules: true,
       round: this.match.round, phase: this.phase, phaseEpoch: this.phaseEpoch, generation: this.generation,
       seats: { 1: status(1), 2: status(2) }, countdown: this.countdown, pause: this.pause, serverTime: now,
       movement: {
@@ -87,8 +92,14 @@ export class Room {
     }
     for (const player of PLAYERS) {
       const socket = this.seats[player]?.socket
-      if (volatile) socket?.volatile.emit('match:snapshot', snapshot)
-      else socket?.emit('match:snapshot', snapshot)
+      const party = this.match.party
+      let view = snapshot
+      if (party?.game === 'blind' && player !== (this.match.tick < 30 * HZ ? 1 : 2)) {
+        view = { ...snapshot, match: { ...this.match, party: { ...party, seed: 0 },
+          expansion: { ...this.match.expansion!, seed: 0, random: 0 } } }
+      }
+      if (volatile) socket?.volatile.emit('match:snapshot', view)
+      else socket?.emit('match:snapshot', view)
     }
   }
 
@@ -114,14 +125,30 @@ export class Room {
   }
 
   private newRound(round: number) {
-    this.match = createMatch(round, this.settings)
+    this.match = createMatch(round, settingsForRound(this.series, this.settings), undefined, this.profiles)
     this.endVotes = { 1: false, 2: false }
     for (const id of PLAYERS) this.seats[id]?.actions.clear()
   }
 
   configure(player: PlayerId, change: LobbyChange, now: number): Reply {
     const rejected = { ok: false as const, message: 'Pilihan tidak tersedia pada tahap ini.' }
-    if (change.kind === 'end-series') {
+    if (change.kind === 'end-voyage') {
+      if (this.phase !== 'playing' || !campaignActive(this.match) || campaignBoss(this.match) || !campaignStars(this.match)) return rejected
+      this.endVotes[player] = !this.endVotes[player]
+      if (this.endVotes[1] && this.endVotes[2]) {
+        this.match.expansion!.phase = 'done'
+        recordRound(this.series, this.match, this.settings)
+        this.transition('results', now)
+      }
+    } else if (change.kind === 'next-level') {
+      const next = (this.settings.level ?? 0) + 1
+      if (this.phase !== 'results' || player !== 1 || this.settings.mode !== 'campaign'
+        || !campaignStars(this.match) || !CAMPAIGN[next]) return rejected
+      this.settings = { ...this.settings, level: next, map: CAMPAIGN[next].map }
+      this.series = newSeries(this.series.bestTeam)
+      this.challenge = null
+      this.transition('lobby', now)
+    } else if (change.kind === 'end-series') {
       if ((this.phase !== 'playing' && this.phase !== 'paused') || !this.match.expansion?.deciding) return rejected
       this.endVotes[player] = !this.endVotes[player]
       if (this.endVotes[1] && this.endVotes[2]) {
@@ -287,11 +314,20 @@ export class Room {
 
   tick(now: number) {
     for (const player of PLAYERS) {
-      const until = this.seats[player]?.until
+      const seat = this.seats[player]
+      const until = seat?.until
       if (until != null && now >= until) {
         const continues = this.phase === 'lobby' && player === 2
         this.leave(player, now, true)
         if (!continues) return
+      }
+      if (seat?.socket && now >= seat.nextProbe && (this.phase === 'lobby' || this.phase === 'playing')) {
+        seat.nextProbe = now + 3000
+        const from = performance.now()
+        const socket = seat.socket
+        socket.timeout(900).emit('timing:probe', error => {
+          if (!error && seat.socket === socket) seat.latency = [...seat.latency.slice(-6), performance.now() - from]
+        })
       }
     }
     if (this.phase === 'lobby' || this.phase === 'paused' || this.phase === 'results') {
@@ -324,6 +360,8 @@ export class Room {
       const actions = first ? seat.queue.splice(0, count) : []
       const emote = actions.find(entry => entry.kind === 'emote')
       const action = actions.find(entry => entry.kind === 'interact') ?? actions.find(entry => entry.kind === 'drop')
+        ?? actions.find(entry => entry.kind === 'throw')
+        ?? actions.find(entry => entry.kind === 'ultimate')
         ?? actions.find(entry => entry.kind === 'dash')
       if (action) {
         selected[player] = action
@@ -333,7 +371,12 @@ export class Room {
         if (entry === emote) this.confirm(seat, entry, { ok: true })
         else if (entry !== action) this.confirm(seat, entry, { ok: false, message: 'Aksi utama didahulukan.' })
       }
+      const sortedLatency = [...seat.latency].sort((a, b) => a - b)
+      const latency = sortedLatency[Math.floor(sortedLatency.length / 2)] ?? 0
       return { ...seat.movement, interactPressed: action?.kind === 'interact', dropPressed: action?.kind === 'drop',
+        timingLead: Math.round(Math.min(100, latency / 2) * HZ / 1000),
+        throwDirection: action?.kind === 'throw' ? action.direction : undefined,
+        ultimatePressed: action?.kind === 'ultimate',
         dashPressed: action?.kind === 'dash', emote: emote?.emote }
     }
     const frame: FrameInput = { 1: forPlayer(1), 2: forPlayer(2) }
@@ -366,6 +409,6 @@ export class Room {
         for (const [id, answer] of seat.actions) if (!answer) seat.actions.delete(id)
       }
       this.broadcast(now)
-    } else if (this.match.tick % 3 === 0) this.broadcast(now, true)
+    } else if (worldEvents.length || (this.match.tick % 3 === 0 && !this.match.voyage?.campaign?.transition)) this.broadcast(now, true)
   }
 }

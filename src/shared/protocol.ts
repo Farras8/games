@@ -4,7 +4,7 @@ import type { Controls, MatchEvent, MatchState, PlayerId } from '../sim/model'
 import type { Challenge, Profile, Settings } from '../sim/catalog'
 import type { Series } from '../sim/series'
 
-export const PROTOCOL = 2
+export const PROTOCOL = 3
 export const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 export const ROOM_CODE = /^[A-HJ-NP-Z2-9]{6}$/
 export const RECOVERY_MS = 30_000
@@ -30,6 +30,7 @@ export type RoomState = {
   challenge: Challenge | null
   series: Series
   endVotes: Record<PlayerId, boolean>
+  voyageRules?: boolean
 }
 export type Snapshot = RoomState & {
   generation: number
@@ -46,7 +47,8 @@ export type InRoom = { id: string, round: number, phaseEpoch: number }
 export type Vote = InRoom & { requestId: string, value: boolean }
 export type Input = { id: string, round: number, generation: number }
 export type Move = Input & Direction & { sequence: number }
-export type Action = Input & { actionId: string, kind: 'interact' | 'drop' | 'dash' | 'emote', target?: ActionHint | null, emote?: number }
+export type Action = Input & { actionId: string, kind: 'interact' | 'drop' | 'dash' | 'emote' | 'throw' | 'ultimate',
+  target?: ActionHint | null, emote?: number, direction?: Direction }
 export type LobbyChange =
   | { kind: 'settings', settings: Settings }
   | { kind: 'profile', profile: Profile }
@@ -54,6 +56,8 @@ export type LobbyChange =
   | { kind: 'challenge-vote', challengeId: number, revision: number, value: boolean }
   | { kind: 'rules' }
   | { kind: 'end-series' }
+  | { kind: 'end-voyage' }
+  | { kind: 'next-level' }
 export type ActionResult = { id: string, round: number, generation: number, actionId: string, tick: number, reply: Reply }
 
 export interface ClientEvents {
@@ -72,6 +76,7 @@ export interface ClientEvents {
 }
 
 export interface ServerEvents {
+  'timing:probe': (ack: () => void) => void
   'match:snapshot': (snapshot: Snapshot & { phaseEpoch: number }) => void
   'match:event': (batch: { id: string, round: number, generation: number, tick: number, events: MatchEvent[] }) => void
   'action:result': (result: ActionResult) => void

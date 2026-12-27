@@ -1,7 +1,7 @@
 import type { CookingDish, Direction, Dish, Item, PlayerId } from './model'
 
 export const PLAYERS: readonly PlayerId[] = [1, 2]
-export const DISHES: readonly Dish[] = ['pickle', 'grilledFish', 'shrimpSatay']
+export const DISHES = ['pickle', 'grilledFish', 'shrimpSatay'] as const
 export const HZ = 60
 export const STEP_MS = 1000 / HZ
 export const COUNTDOWN_TICKS = 3 * HZ
@@ -24,6 +24,12 @@ export const MENU: Record<Dish, { name: string, points: number, route: string }>
   pickle: { name: 'Acar kilat', points: 60, route: 'Timun → Potong → Saji' },
   grilledFish: { name: 'Ikan bakar', points: 110, route: 'Ikan → Masak → Saji' },
   shrimpSatay: { name: 'Sate udang', points: 150, route: 'Udang → Potong → Masak → Saji' },
+  burger: { name: 'Burger', points: 200, route: 'Roti + daging panggang + selada potong → Susun' },
+  sushi: { name: 'Sushi', points: 190, route: 'Nasi + ikan potong + rumput laut → Gulung' },
+  pizza: { name: 'Pizza', points: 230, route: 'Adonan + keju + tomat potong → Susun → Panggang' },
+  friedRice: { name: 'Nasi goreng', points: 240, route: 'Nasi + telur + ayam potong → Campur → Goreng' },
+  fruitIce: { name: 'Es buah', points: 170, route: 'Buah potong + susu + es → Campur' },
+  seafood: { name: 'Seafood platter', points: 360, route: 'Sate udang + ikan bakar + cumi matang → Susun' },
 }
 
 export const ITEMS: Record<Item, { name: string, icon: string }> = {
@@ -34,9 +40,28 @@ export const ITEMS: Record<Item, { name: string, icon: string }> = {
   pickle: { name: MENU.pickle.name, icon: '🥗' },
   grilledFish: { name: MENU.grilledFish.name, icon: '🐟' },
   shrimpSatay: { name: MENU.shrimpSatay.name, icon: '🍤' },
+  burger: { name: MENU.burger.name, icon: '🍔' },
+  sushi: { name: MENU.sushi.name, icon: '🍣' },
+  pizza: { name: MENU.pizza.name, icon: '🍕' },
+  friedRice: { name: MENU.friedRice.name, icon: '🍳' },
+  fruitIce: { name: MENU.fruitIce.name, icon: '🍨' },
+  seafood: { name: MENU.seafood.name, icon: '🍱' },
+  bun: { name: 'Roti', icon: '🥯' }, beef: { name: 'Daging', icon: '🥩' },
+  lettuce: { name: 'Selada', icon: '🥬' }, rice: { name: 'Nasi', icon: '🍚' },
+  seaweed: { name: 'Rumput laut', icon: '🌿' }, dough: { name: 'Adonan', icon: '🫓' },
+  cheese: { name: 'Keju', icon: '🧀' }, tomato: { name: 'Tomat', icon: '🍅' },
+  egg: { name: 'Telur', icon: '🥚' }, chicken: { name: 'Ayam', icon: '🍗' },
+  fruit: { name: 'Buah', icon: '🍓' }, milk: { name: 'Susu', icon: '🥛' },
+  ice: { name: 'Es', icon: '🧊' }, squid: { name: 'Cumi', icon: '🦑' },
+  beefCooked: { name: 'Daging panggang', icon: '🥩' }, lettuceCut: { name: 'Selada potong', icon: '🥬' },
+  fishCut: { name: 'Ikan potong', icon: '🐟' }, tomatoCut: { name: 'Tomat potong', icon: '🍅' },
+  chickenCut: { name: 'Ayam potong', icon: '🍗' }, fruitCut: { name: 'Buah potong', icon: '🍓' },
+  squidCooked: { name: 'Cumi matang', icon: '🦑' }, pizzaReady: { name: 'Pizza siap panggang', icon: '🍕' },
+  riceReady: { name: 'Nasi siap goreng', icon: '🍳' },
+  potato: { name: 'Kentang panas', icon: '🥔' },
 }
 
-export const WAVES: readonly { tick: number, direction: Direction, dish: CookingDish }[] = [
+export const WAVES: readonly { tick: number, direction: Direction, dish: Extract<CookingDish, Dish> }[] = [
   { tick: 12 * HZ, direction: 1, dish: 'shrimpSatay' },
   { tick: 30 * HZ, direction: -1, dish: 'grilledFish' },
   { tick: 48 * HZ, direction: 1, dish: 'grilledFish' },
@@ -46,5 +71,5 @@ export const WAVES: readonly { tick: number, direction: Direction, dish: Cooking
 ]
 
 export function isDish(item: Item): item is Dish {
-  return item === 'pickle' || item === 'grilledFish' || item === 'shrimpSatay'
+  return Object.hasOwn(MENU, item)
 }

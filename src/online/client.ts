@@ -71,6 +71,7 @@ export class OnlineClient {
       this.snapshot = snapshot
       this.callbacks.changed()
     })
+    socket.on('timing:probe', reply => reply())
     socket.on('match:event', event => {
       const snapshot = this.snapshot
       if (!this.closed && snapshot && event.id === this.session?.id && event.round === snapshot.round
@@ -247,11 +248,11 @@ export class OnlineClient {
       }))
   }
 
-  action(kind: Action['kind'], target?: Action['target'], emote?: number) {
+  action(kind: Action['kind'], target?: Action['target'], emote?: number, direction?: Direction) {
     const snap = this.snapshot
     if (!snap || snap.phase !== 'playing' || !this.socket?.connected) return
     const actionId = requestId()
-    this.socket.emit('input:action', { id: snap.id, round: snap.round, generation: snap.generation, actionId, kind, target, emote })
+    this.socket.emit('input:action', { id: snap.id, round: snap.round, generation: snap.generation, actionId, kind, target, emote, direction })
     return actionId
   }
 

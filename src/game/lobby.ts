@@ -6,9 +6,13 @@ import type { PlayerId } from '../sim/model'
 import type { LobbyChange } from '../shared/protocol'
 import { servedCount } from '../sim/expansion'
 import type { MatchState } from '../sim/model'
+import { ABILITIES } from '../sim/voyage'
+import { CAMPAIGN } from '../sim/voyage-campaign'
+import { unlockedLevel, voyageBook } from './voyage-log'
+import { PARTY_GAMES } from '../sim/party'
 
 export const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
-export type Setup = { settings: Settings, profiles: Record<PlayerId, Profile>, challenge: Challenge | null }
+export type Setup = { settings: Settings, profiles: Record<PlayerId, Profile>, challenge: Challenge | null, voyageRules?: boolean }
 export type Change = (change: LobbyChange, player?: PlayerId) => void
 
 export function storedProfile(player: PlayerId) {
@@ -83,20 +87,44 @@ export class LobbyEditor {
       if (next) change({ kind: 'settings', settings: next })
     }
     const map = select(Object.entries(MAPS).map(([key, value]) => [key, value.name]), settings.map, value => update({ map: value as Settings['map'] }))
-    const mode = select(Object.entries(MODES).filter(([key]) => key !== 'practice').map(([key, value]) => [key, value.name]),
-      settings.mode, value => update({ mode: value as Settings['mode'], arcade: false, sudden: false }))
-    rules.append(field('Mode', mode), field('Map', map))
-    if (settings.mode !== 'coop') rules.append(field('Format', select([['1', 'Satu ronde'], ['3', 'Best of 3']],
+    const mode = select(Object.entries(MODES).filter(([key]) => key !== 'practice'
+      && (localSeat === undefined || setup.voyageRules || !['duet', 'duel', 'campaign', 'party'].includes(key))).map(([key, value]) => [key, value.name]),
+      settings.mode, value => update({ mode: value as Settings['mode'], arcade: false, sudden: false,
+        ...(value === 'campaign' || value === 'party' ? { map: 'pirate' } : {}) }))
+    rules.append(field('Mode', mode))
+    if (settings.mode === 'campaign') {
+      const current = settings.level ?? 0
+      const book = voyageBook()
+      const unlocked = unlockedLevel()
+      const levels = select(CAMPAIGN.map((level, index) => [String(index),
+        level.id + ' · ' + level.name + (book[index] ? ' · ' + '★'.repeat(book[index].stars) : '')]),
+      String(current), value => update({ level: Number(value), map: CAMPAIGN[Number(value)].map }))
+      for (const option of Array.from(levels.options)) option.disabled = Number(option.value) > unlocked && Number(option.value) !== current
+      const goal = document.createElement('p')
+      goal.textContent = CAMPAIGN[current].goal + ' · ★★ ' + CAMPAIGN[current].score + ' poin · ★★★ ' + CAMPAIGN[current].bonus
+      rules.append(field('Pelayaran · ' + CAMPAIGN[current].region, levels), goal)
+    } else if (settings.mode === 'party') {
+      const game = settings.party ?? 'tomato'
+      const intro = document.createElement('p')
+      intro.textContent = PARTY_GAMES[game].goal
+      rules.append(field('Mini game', select(Object.entries(PARTY_GAMES).map(([id, item]) => [id, item.name]), game,
+        value => update({ party: value as Settings['party'] }))), intro)
+      if (game !== 'blind') rules.append(field('Format Party', select([['single', 'Main Satu Kali'], ['series', 'Best of 5 acak']],
+        settings.partySeries ? 'series' : 'single', value => update({ partySeries: value === 'series' }))))
+    } else rules.append(field('Map', map))
+    if (settings.mode !== 'coop' && settings.mode !== 'duet' && settings.mode !== 'campaign' && settings.mode !== 'party') rules.append(field('Format', select([['1', 'Satu ronde'], ['3', 'Best of 3']],
       String(settings.bestOf), value => update({ bestOf: value === '3' ? 3 : 1, sudden: false }))))
-    const toggle = (label: string, key: 'arcade' | 'sudden') => {
+    const toggle = (label: string, key: 'arcade' | 'sudden' | 'relaxed' | 'sabotage' | 'ultimate') => {
       const input = document.createElement('input')
       input.type = 'checkbox'
-      input.checked = settings[key]
+      input.checked = key === 'ultimate' ? settings[key] !== false : Boolean(settings[key])
       input.onchange = () => update({ [key]: input.checked })
       return field(label, input)
     }
     if (settings.mode === 'classic') rules.append(toggle('Paket Arcade', 'arcade'))
-    if ((settings.mode === 'classic' || settings.mode === 'chaos') && settings.bestOf === 1) rules.append(toggle('Sudden Death', 'sudden'))
+    if (settings.mode === 'duet' || settings.mode === 'duel' || settings.mode === 'campaign') rules.append(toggle('Timing santai', 'relaxed'))
+    if (settings.mode === 'duel') rules.append(toggle('Sabotase', 'sabotage'), toggle('Ultimate', 'ultimate'))
+    if ((settings.mode === 'classic' || settings.mode === 'chaos' || settings.mode === 'duel') && settings.bestOf === 1) rules.append(toggle('Sudden Death', 'sudden'))
     const preview = document.createElement('p')
     preview.className = 'map-preview'
     preview.style.setProperty('--map-tone', '#' + MAPS[settings.map].color.toString(16))
@@ -130,6 +158,10 @@ export class LobbyEditor {
       for (const key of Object.keys(catalog) as Array<keyof typeof catalog>) {
         card.append(field(labels[key], select(catalog[key].map((value, index) => [String(index), value]), String(profile[key]),
           value => save({ [key]: Number(value) }))))
+      }
+      if ((settings.mode === 'duel' && settings.ultimate !== false) || (settings.mode === 'campaign' && (settings.level ?? 0) >= 10)) {
+        card.append(field('Ultimate', select(ABILITIES.map((name, index) => [String(index), name]),
+          String(profile.ability ?? player - 1), value => save({ ability: Number(value) }))))
       }
       const swatch = document.createElement('span')
       swatch.className = 'profile-swatch'

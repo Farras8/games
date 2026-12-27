@@ -8,7 +8,7 @@ export const HATCH = { x: 7.5, y: 6.5 }
 type StationKind =
   | { kind: 'rack', ingredient: Ingredient }
   | { kind: 'board', board: BoardId }
-  | { kind: 'stove' | 'serve' | 'trash' }
+  | { kind: 'stove' | 'serve' | 'trash' | 'assembly' }
 
 export type Station = StationKind & { id: string, position: Position }
 
@@ -38,10 +38,10 @@ export function floorPosition(position: Position): Position {
   return { x: Math.floor(position.x) + 0.5, y: Math.floor(position.y) + 0.5 }
 }
 
-export function canPlaceItem(position: Position, floor: readonly FloorItem[]) {
+export function canPlaceItem(position: Position, floor: readonly FloorItem[], stations = STATIONS) {
   return position.x >= HALF_ITEM && position.x <= COLUMNS - HALF_ITEM
     && position.y >= HALF_ITEM && position.y <= ROWS - HALF_ITEM
-    && !STATIONS.some(station => Math.abs(station.position.y - position.y) < 0.5 + HALF_ITEM - EPSILON
+    && !stations.some(station => Math.abs(station.position.y - position.y) < 0.5 + HALF_ITEM - EPSILON
       && Math.abs(station.position.x - position.x) < 0.5 + HALF_ITEM - EPSILON)
     && !floor.some(entry => Math.abs(entry.position.y - position.y) < HALF_ITEM * 2 - EPSILON
       && Math.abs(entry.position.x - position.x) < HALF_ITEM * 2 - EPSILON)

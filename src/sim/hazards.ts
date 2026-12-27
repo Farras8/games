@@ -3,7 +3,8 @@ import { POWERS, type Power } from './catalog'
 import { activePlayers, dashEnabled, randomIndex, type Expansion } from './expansion'
 import type { FloorItem, FrameInput, MatchEvent, MatchState, PlayerId, Position } from './model'
 import { moveAxis } from './movement'
-import { CHEF_SPEED, EPSILON, HALF_ITEM, HZ, REACH, ROUND_TICKS } from './rules'
+import { CHEF_SPEED, EPSILON, HALF_BODY, HALF_ITEM, HZ, REACH, ROUND_TICKS } from './rules'
+import { crackPhase, hasSabotage, isFever, isVoyage, onCrack, stationsFor } from './voyage'
 import { waveAt } from './wave'
 
 const mapDuration = { pirate: 2, frozen: 4, volcano: 4, ghost: 3, space: 4, beach: 2 }
@@ -71,7 +72,7 @@ export function applyPower(state: MatchState, player: PlayerId, power: Power) {
     case 'magnet': effect.magnet = state.tick + 6 * HZ; break
     case 'shield': effect.shield = state.tick + 8 * HZ; break
     case 'ice': {
-      if (exp.settings.mode === 'coop' || exp.settings.mode === 'practice') {
+      if (exp.settings.mode === 'coop' || exp.settings.mode === 'duet' || exp.settings.mode === 'practice') {
         if (state.stove.kind === 'occupied' && state.stove.readyAt <= state.tick) state.stove.burnAt += 4 * HZ
         else exp.freezeCook = true
       } else {
@@ -113,21 +114,28 @@ function activeHazards(state: MatchState, exp: Expansion, player: PlayerId) {
   ].filter(hazard => hazard.active).map(hazard => hazard.id)
 }
 
-export function moveExpandedChef(state: MatchState, player: PlayerId, controls: FrameInput[PlayerId]) {
+export function moveExpandedChef(state: MatchState, player: PlayerId, controls: FrameInput[PlayerId], predict = false) {
   const exp = state.expansion!
   const chef = state.chefs[player]
   const effect = exp.effects[player]
+  const duel = state.voyage?.effects[player]
+  if ((duel && duel.trapped > state.tick) || state.voyage?.falls[player]) return
   if (chef.chopping) {
     effect.drift = zero()
     return
   }
   const { horizontal, vertical } = controls
-  const mag = Math.hypot(horizontal, vertical)
+  const xAxis = isVoyage(state) ? horizontal + vertical * 2 : horizontal
+  const yAxis = isVoyage(state) ? -horizontal + vertical * 2 : vertical
+  const mag = Math.hypot(xAxis, yAxis)
   const tick = state.tick
-  if (controls.dashPressed && !controls.interactPressed && !controls.dropPressed
+  const carry = state.voyage?.carry?.moving
+  if (controls.dashPressed && !controls.interactPressed && !controls.dropPressed && !carry
     && dashEnabled(state) && mag && tick >= effect.dashReady) {
-    effect.dash = { velocity: { x: horizontal / mag / 6, y: vertical / mag / 6 }, until: tick + 9 }
-    effect.dashReady = tick + 5 * HZ
+    effect.dash = { velocity: { x: xAxis / mag / 6, y: yAxis / mag / 6 }, until: tick + 9 }
+    const rush = duel && tick < duel.rush && duel.dashes > 0
+    if (rush) duel.dashes--
+    effect.dashReady = tick + (rush && duel.dashes ? 0.4 : isFever(state) ? 2 : 5) * HZ
     effect.drift = zero()
   }
   if (effect.dash && tick >= effect.dash.until) effect.dash = null
@@ -141,8 +149,9 @@ export function moveExpandedChef(state: MatchState, player: PlayerId, controls: 
   const applies = (prefix: string) => hazards.some(id => id.startsWith(prefix) && !effect.blocked.includes(id))
   const wave = mapWave(state)
   const push = applies('beach') ? wave!.direction : applies('storm') ? exp.chaos!.direction * 0.8 : 0
-  const speed = (effect.boots > tick ? 5.2 : CHEF_SPEED) * (applies('heat') ? 0.6 : 1)
-  const desired = mag ? { x: horizontal * speed / mag, y: vertical * speed / mag } : zero()
+  const speed = (carry ? CHEF_SPEED * .65 : effect.boots > tick ? 5.2 : CHEF_SPEED)
+    * (applies('heat') ? 0.6 : 1) * (duel && duel.slow > tick ? .65 : 1)
+  const desired = mag ? { x: xAxis * speed / mag, y: yAxis * speed / mag } : zero()
   if (applies('ice') || applies('frozen')) {
     const change = (from: number, to: number) => from + Math.sign(to - from) * Math.min(Math.abs(to - from), speed / 21)
     effect.drift = { x: change(effect.drift.x, desired.x), y: change(effect.drift.y, desired.y) }
@@ -150,13 +159,32 @@ export function moveExpandedChef(state: MatchState, player: PlayerId, controls: 
   const from = { ...chef.position }
   const dx = effect.dash?.velocity.x ?? ((effect.drift.x + push) / HZ)
   const dy = effect.dash?.velocity.y ?? (effect.drift.y / HZ)
-  moveAxis(chef.position, 'x', dx)
-  moveAxis(chef.position, 'y', dy)
+  const stations = stationsFor(state)
+  moveAxis(chef.position, 'x', dx, HALF_BODY, stations)
+  moveAxis(chef.position, 'y', dy, HALF_BODY, stations)
+  if (crackPhase(state) === 'active' && onCrack(chef.position)) {
+    chef.position.x = from.x < 7.5 ? 7 - HALF_BODY : 8 + HALF_BODY
+  }
   const hitX = Math.abs(chef.position.x - from.x - dx) > EPSILON
   const hitY = Math.abs(chef.position.y - from.y - dy) > EPSILON
   if (hitX) effect.drift.x = 0
   if (hitY) effect.drift.y = 0
   if (effect.dash && (hitX || hitY)) effect.dash.until = tick + 1
+  if (!predict && effect.dash && hasSabotage(state)) {
+    const peer = player === 1 ? 2 : 1
+    const target = state.chefs[peer]
+    const guard = state.voyage!.effects[peer]
+    if (guard.shield <= tick && distanceSquared(chef.position, target.position) < .58 ** 2) {
+      const speed = Math.hypot(dx, dy)
+      if (speed) {
+        const landing = { ...target.position }
+        moveAxis(landing, 'x', dx / speed, HALF_BODY, stations)
+        moveAxis(landing, 'y', dy / speed, HALF_BODY, stations)
+        if (crackPhase(state) !== 'active' || !onCrack(landing)) target.position = landing
+        guard.shield = tick + 3 * HZ
+      }
+    }
+  }
 }
 
 function slide(state: MatchState, item: FloorItem, axis: 'x' | 'y', distance: number) {
@@ -164,7 +192,7 @@ function slide(state: MatchState, item: FloorItem, axis: 'x' | 'y', distance: nu
   const from = item.position[axis]
   const other = axis === 'x' ? 'y' : 'x'
   const direction = Math.sign(distance)
-  moveAxis(item.position, axis, distance, HALF_ITEM)
+  moveAxis(item.position, axis, distance, HALF_ITEM, stationsFor(state))
   for (const peer of state.floor) {
     if (item === peer || Math.abs(item.position[other] - peer.position[other]) >= 2 * HALF_ITEM - EPSILON) continue
     const max = peer.position[axis] * direction - 2 * HALF_ITEM

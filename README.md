@@ -11,7 +11,7 @@ npm ci
 npm run dev
 ```
 
-Buka alamat lokal yang dicetak Vite dan pilih **Main Lokal** untuk bermain di satu keyboard. Kedua koki bisa memilih siap dengan keyboard atau tombol di panel kontrol.
+Buka alamat lokal yang dicetak Vite dan pilih **Main Lokal**. Di laptop, dua koki berbagi satu keyboard. Di HP mendatar, masing-masing koki memakai joystick dan tombol di sisinya. Ketuk **Siap** di kedua sisi untuk mulai.
 
 | Aksi | Koki 1 | Koki 2 |
 | --- | --- | --- |
@@ -34,6 +34,21 @@ Buka **Aturan & Koki** untuk memilih map, mode, format, nama, karakter, pakaian,
 
 **Latihan** dapat dibuka dari beranda dan saat menunggu lawan di lobi. Menu jeda menyediakan pilihan map, resep, dan pemicu efek latihan. Setelah pertandingan selesai, tombol **Lihat Kartu** membuka pratinjau hasil yang bisa diunduh sebagai PNG. Pilih **Samarkan nama** untuk memakai label Koki 1 dan Koki 2.
 
+## Grand Voyage
+
+Pilih pengalaman baru melalui **Aturan & Koki → Mode** di Main Lokal atau di lobi online.
+
+| Mode | Cara main |
+| --- | --- |
+| Dapur Duet · Selat Kembar | Sajikan enam hidangan bersama. Oper bahan ketika dek terbelah dan kejar bonus Fever Time. |
+| Kitchen Rivals · Duel Dek | Adu skor dengan pilihan sabotase, Ultimate, dan Best of 3. |
+| Grand Voyage | Tuntaskan level dari Pirate Bay hingga Royal Kitchen. Bintang membuka level berikutnya dan disimpan di browser perangkat. |
+| Party Chaos | Pilih salah satu dari sepuluh mini game atau mainkan Best of 5 acak. Blind Cooking memiliki tujuan tim. |
+
+Tekan **Aksi** saat indikator potong berada di zona hijau. Ketuk **Taruh** seperti biasa, atau tahan sambil mengarahkan joystick lalu lepas untuk melempar. Koki yang tangannya kosong bisa menekan **Tangkap** saat bahan mendekat. Ultimate memakai tombol bintang di HP dan F atau J pada keyboard sesuai koki. Coba mekanik ini di **Latihan → Jeda → Alat Latihan → Latihan Selat Kembar**.
+
+Rancangan dan sasaran pengujian ada di [PRD Grand Voyage](docs/grand-voyage/PRD.md).
+
 ## Main Online
 
 Jalankan server pertandingan di terminal terpisah dari Vite.
@@ -52,6 +67,8 @@ Untuk HP pada Wi-Fi yang sama, jalankan Vite dengan `npm run dev -- --host 0.0.0
 2. Tambahkan `CLIENT_ORIGINS` di Railway dengan origin frontend yang disetujui, misalnya `https://nama-game.vercel.app`. Pisahkan beberapa origin dengan koma dan gunakan origin preview yang spesifik jika diperlukan.
 3. Di Vercel, pilih preset Vite, build `npm run build` dan output `dist`. Atur `VITE_GAME_SERVER_URL` ke domain HTTPS Railway sebelum build.
 4. Buka URL Vercel di dua perangkat, buat room, klik link undangan dari perangkat kedua, lalu uji ronde dan rematch. Room disimpan di memori satu server. Restart atau redeploy server mengakhiri room aktif.
+
+Saat merilis Grand Voyage, deploy frontend dan server dari revisi yang sama. Keduanya memakai versi protokol room yang sama.
 
 ## Tes dan build
 

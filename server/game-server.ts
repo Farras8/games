@@ -11,7 +11,8 @@ import { Room, type Peer } from './room'
 
 type Options = { origins: string[], now?: () => number, automatic?: boolean }
 const AVAILABLE: Availability[] = ['ready', 'rotate', 'window', 'guide', 'hidden', 'practice']
-const KINDS = ['rack', 'pickup', 'chop', 'cook', 'lift', 'serve', 'discard']
+const KINDS = ['rack', 'pickup', 'chop', 'cook', 'lift', 'serve', 'discard', 'prep', 'timing', 'assemble', 'collect',
+  'catch', 'unlock', 'crate', 'sabotage', 'carry', 'fire', 'rescue', 'steal']
 const KEY = /^[A-Za-z0-9_-]{16,64}$/
 const fail = (message: string) => ({ ok: false as const, message })
 const validKey = (value: unknown): value is string => typeof value === 'string' && KEY.test(value)
@@ -183,7 +184,9 @@ export function createGameServer({ origins, now = Date.now, automatic = true }: 
       member?.room.move(member.player, payload, now())
     })
     socket.on('input:action', (payload: Action) => {
-      if (!budget() || !payload || !validKey(payload.actionId) || !['interact', 'drop', 'dash', 'emote'].includes(payload.kind)) return
+      if (!budget() || !payload || !validKey(payload.actionId) || !['interact', 'drop', 'dash', 'emote', 'throw', 'ultimate'].includes(payload.kind)) return
+      if (payload.kind === 'throw' && (!payload.direction || ![-1, 0, 1].includes(payload.direction.horizontal)
+        || ![-1, 0, 1].includes(payload.direction.vertical) || (!payload.direction.horizontal && !payload.direction.vertical))) return
       if (payload.kind === 'emote' && (!integer(payload.emote) || payload.emote >= 5)) return
       const hint = payload.target
       if (hint != null && (!KINDS.includes(hint.kind) || typeof hint.id !== 'string' || hint.id.length > 64)) return

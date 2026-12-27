@@ -1,6 +1,9 @@
 import { CHAOS, POWERS, type Chaos, type Power, type Settings } from './catalog'
 import type { Dish, MatchEvent, MatchState, PlayerId, Position } from './model'
 import { DISHES, HZ, MENU, ROUND_TICKS, TICKET_TICKS } from './rules'
+import { hasUltimate, isFever, isVoyage, voyageMenu } from './voyage'
+import { campaignActive, campaignLevel, campaignServed } from './voyage-campaign'
+import { waveAt } from './wave'
 
 type Combo = { count: number, last: number }
 type ChefEffects = {
@@ -15,7 +18,8 @@ type ChefEffects = {
   drift: Position
   emote: { id: number, at: number } | null
 }
-export type Transaction = { id: number, tick: number, player: PlayerId, dish: Dish, base: number, multiplier: number, source: 'captain' | 'double' | null, combo: number, points: number }
+export type Transaction = { id: number, tick: number, player: PlayerId, dish: Dish, base: number, multiplier: number,
+  source: 'captain' | 'double' | null, combo: number, quality?: number, relay?: number, fever?: number, wave?: boolean, dark?: boolean, points: number }
 export type Expansion = {
   settings: Settings
   seed: number
@@ -30,7 +34,7 @@ export type Expansion = {
   missed: number
   burnt: number
   bestCombo: number
-  customers: Record<Dish, number>
+  customers: Partial<Record<Dish, number>>
   combo: Record<PlayerId, Combo>
   transactions: Transaction[]
   effects: Record<PlayerId, ChefEffects>
@@ -81,11 +85,13 @@ export function activePlayers(state: MatchState): readonly PlayerId[] {
 }
 
 export function roundLimit(state: MatchState) {
+  if (state.party) return state.party.endsAt
+  if (campaignActive(state)) return campaignLevel(state).seconds * HZ
   return state.expansion?.settings.mode === 'speed' ? 180 * HZ : ROUND_TICKS
 }
 
 export function servedCount(state: MatchState, player: PlayerId) {
-  return DISHES.reduce((sum, dish) => sum + state.chefs[player].served[dish], 0)
+  return Object.values(state.chefs[player].served).reduce((sum, count) => sum + count, 0)
 }
 
 export function dashEnabled(state: MatchState) {
@@ -94,7 +100,8 @@ export function dashEnabled(state: MatchState) {
 }
 
 export function comboFor(expansion: Expansion, player: PlayerId) {
-  return expansion.combo[expansion.settings.mode === 'coop' ? 1 : player]
+  return expansion.combo[expansion.settings.mode === 'coop' || expansion.settings.mode === 'duet'
+    || expansion.settings.mode === 'campaign' ? 1 : player]
 }
 
 export function ticketValue(state: MatchState, player: PlayerId, dish: Dish) {
@@ -106,6 +113,14 @@ export function ticketValue(state: MatchState, player: PlayerId, dish: Dish) {
   const multiplier = source ? 2 : 1
   const chain = comboFor(exp, player)
   const combo = state.tick - chain.last <= 10 * HZ ? Math.min(chain.count * 10, 30) : 0
+  if (isVoyage(state)) {
+    const food = state.chefs[player].quality
+    const quality = food?.stars === 3 ? 25 : food?.stars === 2 ? 10 : 0
+    const relay = food?.cooks === 3 && (exp.settings.mode === 'duet' || exp.settings.mode === 'campaign') ? 20 : 0
+    const fever = isFever(state) ? base / 2 : 0
+    return { base, multiplier, source, combo, quality, relay, fever, wave: food?.wave === true,
+      points: base * multiplier + combo + quality + relay + fever } as const
+  }
   return { base, multiplier, source, combo, points: base * multiplier + combo } as const
 }
 
@@ -115,14 +130,20 @@ export function recordDish(state: MatchState, player: PlayerId, dish: Dish, even
     exp.winner = player
     return
   }
-  state.chefs[player].served[dish] += 1
+  state.chefs[player].served[dish] = (state.chefs[player].served[dish] ?? 0) + 1
   state.opensAt[dish] = state.tick + TICKET_TICKS
   if (!exp) {
     events.push({ kind: 'served', player, dish })
     return
   }
   const value = ticketValue(state, player, dish)
-  exp.transactions.push({ ...value, id: exp.transactions.length + 1, tick: state.tick, player, dish })
+  if (hasUltimate(state)) {
+    const effect = state.voyage!.effects[player]
+    effect.meter = Math.min(100, effect.meter + 25 + (state.chefs[player].quality?.stars === 3 ? 10 : 0))
+  }
+  const dark = exp.settings.map === 'ghost' && waveAt(state.round, state.tick)?.phase === 'tilt'
+  exp.transactions.push({ ...value, id: exp.transactions.length + 1, tick: state.tick, player, dish, ...(dark ? { dark } : {}) })
+  campaignServed(state)
   if (value.source === 'double') exp.effects[player].double = false
   if (value.source === 'captain') exp.captain = null
   if (exp.settings.arcade) {
@@ -136,7 +157,7 @@ export function recordDish(state: MatchState, player: PlayerId, dish: Dish, even
 }
 
 export function updateOrders(state: MatchState, exp: Expansion, events: MatchEvent[]) {
-  if (exp.phase !== 'regular') return
+  if (exp.phase !== 'regular' || campaignActive(state)) return
   if (exp.settings.mode === 'coop') {
     for (const dish of DISHES) {
       const deadline = exp.customers[dish]
@@ -148,9 +169,9 @@ export function updateOrders(state: MatchState, exp: Expansion, events: MatchEve
         state.opensAt[dish] = state.tick + TICKET_TICKS
         if (exp.captain?.dish === dish) exp.captain = null
         events.push({ kind: 'special', message: 'Pelanggan ' + MENU[dish].name + ' pergi' })
-      } else if (!deadline && state.tick >= state.opensAt[dish]) {
+      } else if (!deadline && state.tick >= (state.opensAt[dish] ?? 0)) {
         const reduction = Math.min(4, Math.floor(state.tick / (40 * HZ)) * 2)
-        exp.customers[dish] = state.tick + (customers[dish] - reduction) * HZ
+        exp.customers[dish] = state.tick + ((customers[dish as keyof typeof customers] ?? 22) - reduction) * HZ
       }
     }
   }
@@ -162,8 +183,8 @@ export function updateOrders(state: MatchState, exp: Expansion, events: MatchEve
 }
 
 export function startCaptain(state: MatchState, exp: Expansion, events: MatchEvent[]) {
-  const open = DISHES.filter(dish => state.opensAt[dish] <= state.tick)
-  const patient = open.filter(dish => exp.customers[dish] - state.tick >= 12 * HZ)
+  const open = voyageMenu(state).filter(dish => (state.opensAt[dish] ?? 0) <= state.tick)
+  const patient = open.filter(dish => (exp.customers[dish] ?? 0) - state.tick >= 12 * HZ)
   const eligible = exp.settings.mode === 'coop' && patient.length ? patient : open
   if (!eligible.length) return false
   const dish = eligible[randomIndex(exp, eligible.length)]

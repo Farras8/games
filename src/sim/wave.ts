@@ -30,6 +30,7 @@ export function updateWave(state: MatchState, events: MatchEvent[], move = true)
       state.floor.push({
         id: state.nextItemId++, item: dish, position: { x, y: HATCH.y },
         expiresAt: state.tick + FLOOR_TICKS,
+        ...(state.voyage ? { quality: { stars: 1, cooks: 0, wave: true } as const } : {}),
       })
       events.push({ kind: 'bonusSpawned', direction, dish })
     }

@@ -1,16 +1,18 @@
-import { actionHint, chooseTarget } from '../sim/interaction'
+import { actionHint, chooseTarget, hasDropAction } from '../sim/interaction'
 import type { MatchState, PlayerId, Position } from '../sim/model'
 import { moveExpandedChef } from '../sim/hazards'
 import { dashEnabled } from '../sim/expansion'
 import { DEFAULT_SETTINGS, MAPS, MODES, playerName, type MapId } from '../sim/catalog'
 import { HZ, ITEMS, PLAYERS, STEP_MS } from '../sim/rules'
 import type { Hud } from '../game/hud'
-import { challengeProgress, challengeText, LobbyEditor, saveProfile, storedProfile } from '../game/lobby'
+import { challengeProgress, challengeText, field, LobbyEditor, saveProfile, select, storedProfile } from '../game/lobby'
 import { openResultCard } from '../game/result-card'
 import type { Keyboard } from '../game/keyboard'
 import type { Presentation } from '../game/presentation'
 import type { SoundEffects } from '../game/sound'
-import { TouchControls } from '../game/touch'
+import { TouchControls, type TouchAction } from '../game/touch'
+import { isVoyage } from '../sim/voyage'
+import { CAMPAIGN, campaignActive, campaignBoss, campaignStars } from '../sim/voyage-campaign'
 import { ROOM_CODE, type Action, type Availability, type Direction, type RoomSnapshot } from '../shared/protocol'
 import { OnlineClient, storedSession } from './client'
 
@@ -32,6 +34,7 @@ export class OnlineGame {
   private readonly leaveDialog = find<HTMLDialogElement>('leave-room-dialog')
   private readonly codeInput = find<HTMLInputElement>('room-code-input')
   private readonly touchDevice = matchMedia('(any-pointer: coarse)')
+  private readonly controlMode = find<HTMLSelectElement>('control-mode')
   private lastEntry: () => void = () => void this.client.enter('create')
   private joiningByCode = false
   private lastDialog = ''
@@ -54,8 +57,9 @@ export class OnlineGame {
   private seat: PlayerId = 1
   private practice = false
   private trainingRoom = false
-  private practicePress: 'interact' | 'drop' | 'dash' | undefined
+  private practicePress: TouchAction | undefined
   private practicePlaying = false
+  private practiceThrow?: Direction
   private profileRoom = ''
 
   constructor(private readonly hud: Hud, private readonly keyboard: Keyboard, private readonly presentation: Presentation,
@@ -77,7 +81,8 @@ export class OnlineGame {
     })
     this.touch = new TouchControls(signal, () => this.isPlaying() || this.practicePlaying,
       () => { if (!this.practice) this.touchChanged() },
-      kind => { if (this.practice) this.practicePress = kind; else this.action(kind) })
+      kind => { if (this.practice) this.practicePress = kind; else this.action(kind) }, find('touch-controls'),
+      direction => { if (this.practice) this.practiceThrow = direction; else this.action('throw', undefined, direction) })
     const click = (id: string, run: () => void) => find(id).addEventListener('click', run, { signal })
     click('select-online', () => this.showEntry())
     click('select-local', () => this.local())
@@ -100,6 +105,16 @@ export class OnlineGame {
     find('left-handed').addEventListener('change', () => this.touchSettings(true), { signal })
     find('stick-size').addEventListener('change', () => this.touchSettings(true), { signal })
     this.touchSettings(false)
+    try {
+      const saved = localStorage.getItem('dapur-input')
+      if (saved === 'touch' || saved === 'keyboard') this.controlMode.value = saved
+    } catch { /* optional */ }
+    this.controlMode.addEventListener('change', () => {
+      try { localStorage.setItem('dapur-input', this.controlMode.value) } catch { /* optional */ }
+      this.cleanInput()
+      this.changed()
+    }, { signal })
+    find('room-control-mode').replaceChildren(this.controlFields()[0])
     find('join-room').addEventListener('submit', event => {
       event.preventDefault()
       this.enter('join')
@@ -149,7 +164,7 @@ export class OnlineGame {
     this.mode = 'local'
     this.panel.hidden = true
     this.layout.hidden = false
-    this.app.classList.remove('online-match', 'touch-layout', 'touch-compact')
+    this.app.classList.remove('online-match', 'touch-layout', 'touch-compact', 'local-touch-layout')
     find('touch-controls').hidden = true
     this.hud.setOnline()
     this.startLocal()
@@ -163,7 +178,7 @@ export class OnlineGame {
     this.panel.hidden = false
     this.layout.hidden = true
     this.hud.pause.disabled = true
-    this.app.classList.remove('online-match', 'touch-layout', 'touch-compact')
+    this.app.classList.remove('online-match', 'touch-layout', 'touch-compact', 'local-touch-layout')
     find('end-series').hidden = true
     find('practice-notice').hidden = true
     find('local-rules').hidden = true
@@ -190,7 +205,37 @@ export class OnlineGame {
   }
 
   get trainingInRoom() { return this.trainingRoom }
-  get practiceTouch() { return this.practice && this.touchDevice.matches }
+  get usesTouch() {
+    return this.controlMode.value === 'touch' || (this.controlMode.value === 'auto' && this.touchDevice.matches)
+  }
+
+  controlFields() {
+    const mode = field('Kontrol', select([['auto', 'Otomatis'], ['touch', 'Sentuh'], ['keyboard', 'Keyboard']],
+      this.controlMode.value, value => {
+        this.controlMode.value = value
+        this.controlMode.dispatchEvent(new Event('change'))
+      }))
+    const size = find<HTMLSelectElement>('stick-size')
+    const handed = find<HTMLInputElement>('left-handed')
+    const side = document.createElement('input')
+    side.type = 'checkbox'
+    side.checked = handed.checked
+    side.onchange = () => { handed.checked = side.checked; this.touchSettings(true) }
+    return [
+      mode,
+      field('Joystick di kanan · satu koki', side),
+      field('Ukuran joystick · satu koki', select([['96', 'Ringkas'], ['108', 'Sedang'], ['120', 'Besar']],
+        size.value, value => { size.value = value; this.touchSettings(true) })),
+    ]
+  }
+  get localTouchIssue() {
+    if (!this.usesTouch) return ''
+    if (innerWidth < innerHeight) return 'Putar HP untuk bermain'
+    return innerWidth < 568 || innerHeight < 280 ? 'Perbesar area bermain' : ''
+  }
+  get practiceTouch() { return this.practice && this.usesTouch }
+  get voyageActive() { return Boolean(this.view && isVoyage(this.view)) }
+  get aimDirection() { return this.touch.aimDirection ?? this.keyboard.aimDirection(1) ?? this.keyboard.aimDirection(2) }
   get practiceNeedsLayout() { return Boolean(this.hint()) }
   get onlineEmotesActive() { return this.isPlaying() }
   get preferredEmote() { return this.client.snapshot?.profiles[this.seat].emote ?? 0 }
@@ -205,8 +250,10 @@ export class OnlineGame {
     find('touch-controls').hidden = !this.practiceTouch
     find('touch-priority').hidden = !this.practiceTouch
     const chef = state.chefs[1]
-    this.touch.label(chooseTarget(state, 1)?.label ?? 'Aksi', Boolean(chef.held), Boolean(chef.chopping))
+    this.touch.label(chooseTarget(state, 1)?.label ?? 'Aksi', hasDropAction(state, 1), Boolean(chef.chopping))
+    this.touch.throwing(isVoyage(state))
     this.touch.dashLabel(Boolean(dashEnabled(state)), (state.expansion?.effects[1].dashReady ?? 0) - state.tick)
+    this.touch.ultimateLabel(state, 1)
     setText(find('touch-priority'), 'Latihan')
     setText(find('touch-held'), chef.held ? ITEMS[chef.held].name : 'Tangan kosong')
     setText(find('touch-stove'), state.stove.kind === 'empty' ? 'Kompor kosong' : state.tick >= state.stove.readyAt ? 'Siap diangkat' : 'Memasak')
@@ -249,11 +296,15 @@ export class OnlineGame {
     const keys = this.keyboard.consumeOnline()
     const press = this.practicePress
     this.practicePress = undefined
+    const throwDirection = this.practiceThrow ?? keys.throwDirection
+    this.practiceThrow = undefined
     const stick = this.touch.direction
     return {
-      ...keys, horizontal: stick.horizontal || keys.horizontal, vertical: stick.vertical || keys.vertical,
+      ...keys, horizontal: this.touch.aiming ? 0 : stick.horizontal || keys.horizontal,
+      vertical: this.touch.aiming ? 0 : stick.vertical || keys.vertical, throwDirection,
       interactPressed: press === 'interact' || keys.interactPressed, dropPressed: press === 'drop' || keys.dropPressed,
       dashPressed: press === 'dash' || keys.dashPressed,
+      ultimatePressed: press === 'ultimate' || keys.ultimatePressed,
     }
   }
 
@@ -292,7 +343,7 @@ export class OnlineGame {
   private viewportAvailability(): Availability {
     if (document.hidden) return 'hidden'
     if (this.hud.guide.open) return 'guide'
-    if (!this.touchDevice.matches) return 'ready'
+    if (!this.usesTouch) return 'ready'
     if (innerWidth < innerHeight) return 'rotate'
     if (innerWidth < 568 || innerHeight < 280) return 'window'
     return 'ready'
@@ -356,7 +407,7 @@ export class OnlineGame {
     this.panel.hidden = Boolean(inArena)
     this.layout.hidden = !inArena
     this.app.classList.toggle('online-match', Boolean(inArena))
-    const touch = this.touchDevice.matches
+    const touch = this.usesTouch
     this.app.classList.toggle('touch-layout', Boolean(inArena && touch))
     this.app.classList.toggle('touch-compact', Boolean(inArena && touch && innerWidth >= innerHeight && innerHeight <= 520))
     find('touch-controls').hidden = !inArena || !touch
@@ -428,7 +479,8 @@ export class OnlineGame {
       find('show-room-qr').setAttribute('aria-expanded', 'false')
       link.value = url.href
     }
-    find('touch-settings').hidden = !this.touchDevice.matches
+    const control = find('room-control-mode').querySelector('select')
+    if (control) control.value = this.controlMode.value
     find('resume-lobby').hidden = this.client.connected || this.client.busy
     for (const id of PLAYERS) {
       const seat = snap.seats[id]
@@ -478,6 +530,8 @@ export class OnlineGame {
         series: snap.series, challenge: challengeText(snap.settings, snap.challenge),
         card: () => openResultCard(snap.match, snap.profiles, snap.series),
         rules: () => this.client.configure({ kind: 'rules' }),
+        next: this.seat === 1 && snap.outcome?.voyage?.stars && CAMPAIGN[(snap.settings.level ?? 0) + 1]
+          ? () => void this.client.configure({ kind: 'next-level' }) : undefined,
       })
     } else if (snap.phase === 'playing' && deciderCountdown) {
       this.hud.countdown(deciderCountdown * HZ)
@@ -511,18 +565,21 @@ export class OnlineGame {
     const status = remaining === null ? this.client.notice || (snap.phase === 'playing' ? 'Antar pesanan ke loket saji' : 'Room ' + snap.code)
       : 'Menunggu Koki ' + opposite(this.seat) + ' kembali · ' + remaining + ' dtk'
     const challenge = challengeProgress(snap.match, snap.challenge)
-    this.hud.render(snap.match, challenge || status, false, snap.profiles, snap.series)
+    this.hud.render(snap.match, challenge || status, false, snap.profiles, snap.series, this.seat)
     this.presentation.setProfiles(snap.profiles)
     setText(find('touch-priority'), remaining === null ? challenge || ('Prioritas P' + state.priority) : 'Koneksi · ' + remaining + ' dtk')
-    this.presentation.render(state, this.isPlaying(), this.seat, this.touchDevice.matches)
+    this.presentation.render(state, this.isPlaying(), this.seat, this.usesTouch, { [this.seat]: this.aimDirection })
     const tie = find<HTMLButtonElement>('end-series')
-    tie.hidden = !state.expansion?.deciding || snap.phase !== 'playing'
-    setText(tie, snap.endVotes[this.seat] ? 'Menunggu lawan setuju' : 'Akhiri sebagai Seri')
-    tie.onclick = () => this.client.configure({ kind: 'end-series' })
+    const finishLevel = campaignActive(state) && !campaignBoss(state) && campaignStars(state) > 0
+    tie.hidden = (!state.expansion?.deciding && !finishLevel) || snap.phase !== 'playing'
+    setText(tie, snap.endVotes[this.seat] ? 'Menunggu pasangan setuju' : finishLevel ? 'Selesaikan Level' : 'Akhiri sebagai Seri')
+    tie.onclick = () => this.client.configure({ kind: finishLevel ? 'end-voyage' : 'end-series' })
     const chef = state.chefs[this.seat]
     const target = chooseTarget(state, this.seat)
-    this.touch.label(chef.chopping ? 'Memotong…' : target?.label ?? 'Aksi', Boolean(chef.held), Boolean(chef.chopping))
+    this.touch.label(chef.chopping ? 'Memotong…' : target?.label ?? 'Aksi', hasDropAction(state, this.seat), Boolean(chef.chopping))
+    this.touch.throwing(isVoyage(state))
     this.touch.dashLabel(Boolean(dashEnabled(state)), (state.expansion?.effects[this.seat].dashReady ?? 0) - state.tick)
+    this.touch.ultimateLabel(state, this.seat)
     setText(find('touch-held'), chef.held ? ITEMS[chef.held].name : 'Tangan kosong')
     const stove = state.stove
     setText(find('touch-stove'), stove.kind === 'occupied'
@@ -545,11 +602,14 @@ export class OnlineGame {
       this.sendMovement()
       if (keys.interactPressed) this.action('interact')
       else if (keys.dropPressed) this.action('drop')
+      else if (keys.throwDirection) this.action('throw', undefined, keys.throwDirection)
+      else if (keys.ultimatePressed) this.action('ultimate')
       else if (keys.dashPressed) this.action('dash')
       const steps = Math.min(6, Math.floor((performance.now() - this.receivedAt) / STEP_MS))
       for (; this.offset < steps && this.view.expansion; this.offset += 1) {
+        if (this.view.party?.game === 'chop' || this.view.party?.tieBreak || this.view.voyage?.campaign?.transition) break
         this.view.tick = snap.match.tick + this.offset
-        moveExpandedChef(this.view, this.seat, { ...this.direction, interactPressed: false, dropPressed: false })
+        moveExpandedChef(this.view, this.seat, { ...this.direction, interactPressed: false, dropPressed: false }, true)
       }
       this.view.tick = snap.match.tick
       const remote = opposite(this.seat)
@@ -575,8 +635,9 @@ export class OnlineGame {
   }
 
   private touchChanged() {
-    if (sameDirection(this.touchDirection, this.touch.direction)) return
-    this.touchDirection = this.touch.direction
+    const direction = this.touch.aiming ? ZERO : this.touch.direction
+    if (sameDirection(this.touchDirection, direction)) return
+    this.touchDirection = direction
     this.inputSource = 'touch'
     this.sendMovement()
   }
@@ -590,10 +651,10 @@ export class OnlineGame {
     }
   }
 
-  private action(kind: Action['kind'], emote?: number) {
+  private action(kind: Action['kind'], emote?: number, direction?: Direction) {
     if (!this.isPlaying() || !this.view) return
     const target = kind === 'interact' ? actionHint(chooseTarget(this.view, this.seat)) : undefined
-    const id = this.client.action(kind, target, emote)
+    const id = this.client.action(kind, target, emote, direction)
     if (id) this.pending.set(id, performance.now())
   }
 
@@ -602,6 +663,7 @@ export class OnlineGame {
     this.keyboard.clear()
     this.touch.clear()
     this.practicePress = undefined
+    this.practiceThrow = undefined
     this.direction = this.keyboardDirection = this.touchDirection = ZERO
     this.pending.clear()
   }
