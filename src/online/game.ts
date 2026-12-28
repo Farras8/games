@@ -737,7 +737,7 @@ export class OnlineGame {
   private async share(native: boolean) {
     const link = find<HTMLInputElement>('room-link')
     try {
-      if (native && navigator.share) await navigator.share({ title: 'Dapur Kapal Oleng', url: link.value })
+      if (native && navigator.share) await navigator.share({ title: 'Dapur Ombak', url: link.value })
       else {
         await navigator.clipboard.writeText(link.value)
         setText(find('online-notice'), 'Link disalin.')

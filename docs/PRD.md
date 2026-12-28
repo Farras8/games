@@ -1,4 +1,4 @@
-# Dapur Kapal Oleng
+# Dapur Ombak
 
 **PRD dan panduan desain game · v0.1 · Usulan MVP**
 

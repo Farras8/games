@@ -2,13 +2,13 @@
 
 **PRD v1.0 · 28 Desember 2026 · Usulan untuk ditinjau sebelum implementasi**
 
-[Badminton 1v1](../smash-rush/PRD.md) · [Dapur Kapal Oleng](../PRD.md) · [Online dan HP](../online-mobile/PRD.md) · [Ekspansi](../expansion/PRD.md) · [Grand Voyage](../grand-voyage/PRD.md)
+[Badminton 1v1](../smash-rush/PRD.md) · [Dapur Ombak](../PRD.md) · [Online dan HP](../online-mobile/PRD.md) · [Ekspansi](../expansion/PRD.md) · [Grand Voyage](../grand-voyage/PRD.md)
 
 **Duo Arcade** adalah nama kerja. Dua orang membuka satu alamat, memilih permainan, lalu bisa berganti permainan tanpa kehilangan pasangan. Satu repositori, satu situs Vercel dan satu layanan pertandingan Railway melayani seluruh katalog. Tidak perlu membuat akun.
 
 ## 1. Hasil yang ingin dicapai
 
-Naya membuka situs dari HP, memilih **Dapur Kapal Oleng → Main Online → Buat Room**, lalu mengirim tautan ke Raka. Raka masuk dari laptop. Setelah menuntaskan Selat Kembar, Raka mengusulkan **Smash Rush**. Naya menyetujui. Nama dan kode room masih sama. Mereka melihat cara servis, menekan **Siap**, lalu mulai bermain. Di perjalanan pulang mereka bisa melakukan hal serupa di satu HP melalui **Main Lokal**.
+Naya membuka situs dari HP, memilih **Dapur Ombak → Main Online → Buat Room**, lalu mengirim tautan ke Raka. Raka masuk dari laptop. Setelah menuntaskan Selat Kembar, Raka mengusulkan **Smash Rush**. Naya menyetujui. Nama dan kode room masih sama. Mereka melihat cara servis, menekan **Siap**, lalu mulai bermain. Di perjalanan pulang mereka bisa melakukan hal serupa di satu HP melalui **Main Lokal**.
 
 | Prioritas | Kebutuhan pemain | Ukuran keberhasilan awal |
 |---|---|---|
@@ -31,7 +31,7 @@ Angka di atas adalah target uji. Rilis katalog dua game mencakup semua P0 di sin
 
   ┌───────────────────────────┐    ┌───────────────────────────┐
   │  Dua koki di dek miring   │    │  Dua raket di atas net   │
-  │  Dapur Kapal Oleng        │    │  Smash Rush               │
+  │  Dapur Ombak              │    │  Smash Rush               │
   │  Masak bareng atau adu    │    │  Pancing lawan ke depan,  │
   │  cepat di kapal oleng.    │    │  lalu serang garis akhir. │
   │  Co-op · Versus           │    │  Sports · Versus          │
@@ -52,7 +52,7 @@ Angka di atas adalah target uji. Rilis katalog dua game mencakup semua P0 di sin
 | Alamat relatif | Perilaku |
 |---|---|
 | `/` | Katalog. Bila ada sesi dalam tab yang bisa dilanjutkan, tampilkan **Kembali ke room** |
-| `/?game=dapur-kapal-oleng` | Pilihan cara main Dapur |
+| `/?game=dapur-ombak` | Pilihan cara main Dapur. Tautan lama `/?game=dapur-kapal-oleng` masih bisa dibuka |
 | `/?game=smash-rush` | Pilihan cara main Smash |
 | `/?room=K7M4TX` | Isi kolom kode, tampilkan **Gabung**. Sesudah masuk, ikuti game terkini dari server |
 | `/?game=smash-rush&room=K7M4TX` | Utamakan room. Jika tuan rumah sudah ganti game, jelaskan game yang sedang dipilih |

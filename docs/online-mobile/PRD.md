@@ -1,4 +1,4 @@
-# Dapur Kapal Oleng · Main online dari dua HP
+# Dapur Ombak · Main online dari dua HP
 
 **PRD tambahan v0.2 · Usulan untuk pengembangan · 26 Desember 2026**
 

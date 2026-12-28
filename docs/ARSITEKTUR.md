@@ -1,4 +1,4 @@
-# Arsitektur Dapur Kapal Oleng
+# Arsitektur Dapur Ombak
 
 [PRD](PRD.md) · [Mockup](arena.html) · [Rencana implementasi dan QA](IMPLEMENTASI.md)
 

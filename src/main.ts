@@ -96,7 +96,7 @@ async function startGame(game: CatalogGame, entry: GameEntry = {}, update = true
     if (request !== navigation) return
     const url = catalogUrl()
     if (entry.code) url.searchParams.set('room', entry.code)
-    else if (!entry.join) url.searchParams.set('game', game.id)
+    else if (!entry.join) url.searchParams.set('game', game.slug)
     if (entry.carryRoom || !update) history.replaceState(null, '', url)
     else history.pushState(null, '', url)
     activeUrl = new URL(location.href)

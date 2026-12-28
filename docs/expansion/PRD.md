@@ -1,4 +1,4 @@
-# Dapur Kapal Oleng · Ekspansi gameplay dan interaksi
+# Dapur Ombak · Ekspansi gameplay dan interaksi
 
 **PRD v0.3–v0.5 · Usulan pengembangan · 26 Desember 2026**
 
@@ -203,7 +203,7 @@ Di lobi, pemain memilih **Acak Tantangan** dan keduanya melihat satu usulan. Con
 Kartu tersedia di layar hasil akhir untuk Classic, Chaos, Speed Run dan Co-op. Sertakan judul game, nama atau alias, avatar berkostum, map, mode, pemenang atau status tim, nilai penentu dan rincian ringkas. Tampilkan skor per ronde untuk Best of 3, jumlah pesanan dan waktu finis untuk Speed Run, serta hati tersisa dan pelanggan terlayani untuk Co-op.
 
 1. Tekan **Lihat Kartu** untuk pratinjau. Sediakan pilihan **Samarkan nama** yang mengganti kedua nama dengan Koki 1 dan Koki 2. Cantumkan penentu seri bila dipakai. Kartu hanya berisi informasi permainan dan hasil.
-2. Tekan **Unduh PNG** untuk gambar 1080 × 1350 dengan nama berkas `dapur-kapal-oleng-hasil.png`. Gunakan avatar lokal dan teks yang muat sampai batas nama maksimal.
+2. Tekan **Unduh PNG** untuk gambar 1080 × 1350 dengan nama berkas `dapur-ombak-hasil.png`. Gunakan avatar lokal dan teks yang muat sampai batas nama maksimal.
 3. Tekan **Bagikan** untuk membuka menu berbagi perangkat bila mendukung berkas. Jika pembagian berkas tidak tersedia, tawarkan Unduh PNG. Menutup menu berbagi mengembalikan pemain ke hasil.
 4. Kode room, link undangan, token, dan teks tantangan pribadi dikecualikan dari gambar. Jika pembuatan gambar gagal, pertahankan hasil dan sediakan **Coba Lagi**.
 

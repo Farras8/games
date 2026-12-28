@@ -4,8 +4,8 @@ Situs game arcade untuk dua pemain. Beranda Duo Arcade memuat katalog, panduan d
 
 ## Game dan rancangan
 
-- **Dapur Kapal Oleng** tersedia di katalog. Selama 120 detik, dua koki berebut satu kompor, mencocokkan masakan dengan tiket, dan mencegat sajian bonus yang meluncur saat kapal oleng.
-- [PRD Duo Arcade](docs/platform/PRD.md) menjelaskan katalog, room lintas game, kontrol HP dan migrasi Dapur Kapal Oleng. Tombol Ganti game muncul setelah ada tujuan yang dirilis.
+- **Dapur Ombak** tersedia di katalog. Selama 120 detik, dua koki berebut satu kompor, mencocokkan masakan dengan tiket, dan mencegat sajian bonus yang meluncur saat kapal oleng.
+- [PRD Duo Arcade](docs/platform/PRD.md) menjelaskan katalog, room lintas game, kontrol HP dan migrasi Dapur Ombak. Tombol Ganti game muncul setelah ada tujuan yang dirilis.
 - **Smash Rush** tersedia di katalog. Pilih Classic, Best of 3 atau Satu Poin, lalu main lokal, online, atau latihan dengan bot. [Aturan dan rancangan Smash Rush](docs/smash-rush/PRD.md)
 
 ## Main di browser
@@ -17,7 +17,7 @@ npm ci
 npm run dev
 ```
 
-Buka alamat lokal yang dicetak Vite, lalu pilih **Dapur Kapal Oleng → Mainkan → Main Lokal**. Di laptop, dua koki berbagi satu keyboard. Di HP mendatar, masing-masing koki memakai joystick dan tombol di sisinya. Ketuk **Siap** di kedua sisi untuk mulai.
+Buka alamat lokal yang dicetak Vite, lalu pilih **Dapur Ombak → Mainkan → Main Lokal**. Di laptop, dua koki berbagi satu keyboard. Di HP mendatar, masing-masing koki memakai joystick dan tombol di sisinya. Ketuk **Siap** di kedua sisi untuk mulai.
 
 | Aksi | Koki 1 | Koki 2 |
 | --- | --- | --- |

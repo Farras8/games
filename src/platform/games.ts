@@ -22,6 +22,7 @@ export type GameView = {
 
 type Game = {
   id: GameId
+  slug: string
   title: string
   categories: string
   description: string
@@ -38,7 +39,8 @@ type Game = {
 const registry: Record<GameId, Game> = {
   [DAPUR]: {
     id: DAPUR,
-    title: 'Dapur Kapal Oleng',
+    slug: 'dapur-ombak',
+    title: 'Dapur Ombak',
     categories: 'Co-op · Versus',
     description: 'Masak bareng atau adu cepat di kapal oleng. Jaga pesanan tetap jalan saat ombak datang.',
     modes: ['Main Lokal', 'Main Online', 'Latihan'],
@@ -48,6 +50,7 @@ const registry: Record<GameId, Game> = {
   },
   [SMASH]: {
     id: SMASH,
+    slug: SMASH,
     title: 'Smash Rush',
     categories: 'Sports · Versus',
     description: 'Adu refleks di lapangan. Pancing lawan maju, lalu kirim kok ke garis belakang.',
@@ -59,4 +62,4 @@ const registry: Record<GameId, Game> = {
 }
 
 export const games = releasedGames.map(id => registry[id])
-export const findGame = (id: string | null) => games.find(game => game.id === id)
+export const findGame = (id: string | null) => games.find(game => game.id === id || game.slug === id)

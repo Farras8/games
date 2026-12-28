@@ -6,6 +6,8 @@ import { HZ } from '../sim/rules'
 import type { Series } from '../sim/series'
 import { element } from './lobby'
 
+const CARD_FILENAME = 'dapur-ombak-hasil.png'
+
 export function openResultCard(state: MatchState, profiles: Record<1 | 2, Profile>, series: Series) {
   const dialog = element<HTMLDialogElement>('result-card')
   const canvas = element<HTMLCanvasElement>('card-canvas')
@@ -30,7 +32,7 @@ export function openResultCard(state: MatchState, profiles: Record<1 | 2, Profil
     ctx.lineWidth = 5
     ctx.strokeRect(42, 42, 996, 1266)
     text('⚓', 540, 160, 80)
-    text('Dapur Kapal Oleng', 540, 238, 65)
+    text('Dapur Ombak', 540, 238, 65)
     text(settings ? MODES[settings.mode].name + ' · ' + MAPS[settings.map].name : 'Classic Versus · Pirate Ship', 540, 300, 34)
     const winner = series.winner ?? outcome.winner
     const name = (id: 1 | 2) => playerName(alias.checked ? undefined : profiles[id], id)
@@ -77,14 +79,14 @@ export function openResultCard(state: MatchState, profiles: Record<1 | 2, Profil
   message.textContent = ''
   alias.onchange = render
   const file = () => new Promise<File>((resolve, reject) => canvas.toBlob(blob => {
-    if (blob) resolve(new File([blob], 'dapur-kapal-oleng-hasil.png', { type: 'image/png' }))
+    if (blob) resolve(new File([blob], CARD_FILENAME, { type: 'image/png' }))
     else reject(new Error('Kartu belum bisa dibuat'))
   }, 'image/png'))
   element('card-download').onclick = async () => {
     try {
       const link = document.createElement('a')
       link.href = URL.createObjectURL(await file())
-      link.download = 'dapur-kapal-oleng-hasil.png'
+      link.download = CARD_FILENAME
       link.click()
       setTimeout(() => URL.revokeObjectURL(link.href), 1500)
     } catch { message.textContent = 'Unduhan belum berhasil. Coba lagi.' }

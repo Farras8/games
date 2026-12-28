@@ -1,4 +1,4 @@
-# Dapur Kapal Oleng — The Grand Voyage
+# Dapur Ombak — The Grand Voyage
 
 **PRD v1.0 · 27 Desember 2026 · Rancangan untuk ditinjau sebelum implementasi**
 
