@@ -52,8 +52,9 @@ export class SmashControls {
         const { left, top, width, height } = stick.getBoundingClientRect()
         const dx = Math.max(-1, Math.min(1, (event.clientX - left - width / 2) / (width / 2)))
         const dy = Math.max(-1, Math.min(1, (event.clientY - top - height / 2) / (height / 2)))
-        stick.style.setProperty('--dx', 25 * dx + 'px')
-        stick.style.setProperty('--dy', 25 * dy + 'px')
+        const travel = Math.min(width, height) * .24 / Math.max(1, Math.hypot(dx, dy))
+        stick.style.setProperty('--dx', travel * dx + 'px')
+        stick.style.setProperty('--dy', travel * dy + 'px')
         info.x = Math.abs(dx) < .2 ? 0 : Math.sign(dx)
         if (Math.abs(dy) < .35) info.vertical = 0
         if (!info.vertical && Math.abs(dy) >= .65) {
