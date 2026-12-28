@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS, parseSettings, type Settings } from '../src/sim/catalog'
 import { createMatch, result, stepMatch } from '../src/sim/match'
 import type { Controls, Dish, FrameInput, PlayerId, Position } from '../src/sim/model'
-import { HZ } from '../src/sim/rules'
+import { EMOTE_COOLDOWN_TICKS, HZ } from '../src/sim/rules'
 import { hasSabotage, stationsFor, throwCargo, voyageMenu } from '../src/sim/voyage'
 import { CAMPAIGN } from '../src/sim/voyage-campaign'
 import { PARTY_GAMES, type PartyGame } from '../src/sim/party'
@@ -13,6 +13,22 @@ const idle: FrameInput = { 1: neutral, 2: neutral }
 const action = (player: PlayerId, press: Partial<Controls> = { interactPressed: true }): FrameInput =>
   ({ ...idle, [player]: { ...neutral, ...press } })
 const match = (settings: Partial<Settings>) => createMatch(1, parseSettings({ ...DEFAULT_SETTINGS, ...settings })!, 42)
+
+describe('Party emotes', () => {
+  it('displays emotes for both cooks and keeps separate cooldowns', () => {
+    const state = match({ mode: 'party', party: 'chop' })
+    stepMatch(state, { 1: { ...neutral, emote: 0 }, 2: { ...neutral, emote: 4 } })
+    const effects = state.expansion!.effects
+    expect(effects[1].emote).toEqual({ id: 0, at: 0 })
+    expect(effects[2].emote).toEqual({ id: 4, at: 0 })
+    stepMatch(state, action(2, { emote: 1 }))
+    expect(effects[2].emote).toEqual({ id: 4, at: 0 })
+    state.tick = EMOTE_COOLDOWN_TICKS
+    stepMatch(state, action(2, { emote: 1 }))
+    expect(effects[2].emote).toEqual({ id: 1, at: EMOTE_COOLDOWN_TICKS })
+    expect(effects[1].emote).toEqual({ id: 0, at: 0 })
+  })
+})
 
 describe('Grand Voyage cooking', () => {
   it('uses authoritative timing and applies a perfect pickup once', () => {

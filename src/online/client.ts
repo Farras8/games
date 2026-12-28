@@ -6,6 +6,7 @@ import {
 import { SESSION_KEY } from '../platform/session'
 import { DAPUR, type GameId } from '../shared/game-catalog'
 import type { Technique } from '../games/smash-rush/sim'
+import type { Aim } from '../games/smash-rush/rules'
 
 export function requestId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
@@ -259,12 +260,16 @@ export class OnlineClient {
     return actionId
   }
 
-  racket(technique: Technique) {
+  racket(technique: Technique, aim: Aim = 0) {
+    this.smashAction({ kind: 'racket', technique, aim })
+  }
+
+  smashAction(action: Pick<Action, 'kind' | 'technique' | 'emote' | 'aim'>) {
     const snap = this.snapshot
     if (!snap?.smash || snap.phase !== 'playing' || !this.socket?.connected) return
     this.socket.emit('input:action', {
       id: snap.id, gameId: snap.gameId, gameEpoch: snap.gameEpoch, round: snap.round, generation: snap.generation,
-      actionId: requestId(), kind: 'racket', rally: snap.smash.rally, technique,
+      actionId: requestId(), rally: snap.smash.rally, ...action,
     })
   }
 

@@ -99,6 +99,26 @@ describe('online room', () => {
     expect(JSON.stringify(clients.get(first))).not.toContain(session.token)
   })
 
+  it('shows a Party emote from player two in both clients', async () => {
+    const { one, two, first, room } = await lobby()
+    const lobbySnapshot = clients.get(one)!
+    expect((await one.emitWithAck('room:configure', {
+      id: first.id, round: lobbySnapshot.round, phaseEpoch: lobbySnapshot.phaseEpoch,
+      kind: 'settings', settings: { ...DEFAULT_SETTINGS, mode: 'party', party: 'chop' },
+    })).ok).toBe(true)
+    await waitFor(() => clients.get(two)?.settings.mode === 'party')
+    await vote(one, 'room:ready')
+    await vote(two, 'room:ready')
+    step(COUNTDOWN_TICKS)
+    await waitFor(() => clients.get(two)?.phase === 'playing')
+    const { gameId, gameEpoch, round, generation } = clients.get(two)!
+    two.emit('input:action', { id: first.id, gameId, gameEpoch, round, generation, actionId: randomUUID(), kind: 'emote', emote: 4 })
+    await waitFor(() => room.seats[2]?.queue.length === 1)
+    step()
+    await waitFor(() => [one, two].every(socket => clients.get(socket)?.match.expansion?.effects[2].emote?.id === 4))
+    expect(clients.get(one)?.match.expansion?.effects[1].emote).toBeNull()
+  })
+
   it('blocks a portrait device, pauses from the guide, and requires two votes to resume', async () => {
     const { one, two, first, room } = await lobby()
     two.emit('room:availability', { id: first.id, available: 'rotate' })
@@ -192,6 +212,43 @@ describe('online room', () => {
     expect(clients.get(two)?.smash).toBeUndefined()
     expect(clients.get(two)?.code).toBe(first.code)
     expect(room.seats[2]?.token).toBe(second.token)
+  })
+
+  it('shares Smash Rush rules, keeps pending aim private and sends the P2 emote reliably', async () => {
+    const one = await connect()
+    const two = await connect()
+    const first = getSession(await one.emitWithAck('room:create', { ...entry(), gameId: SMASH }))
+    const second = getSession(await two.emitWithAck('room:join', { ...entry(), code: first.code }))
+    const room = game.rooms.get(first.id)!
+    const scope = (socket: Client) => {
+      const { id, round, phaseEpoch, gameId, gameEpoch, generation } = clients.get(socket)!
+      return { id, round, phaseEpoch, gameId, gameEpoch, generation }
+    }
+    one.emit('room:availability', { id: first.id, available: 'ready' })
+    two.emit('room:availability', { id: second.id, available: 'ready' })
+    await waitFor(() => clients.get(two)?.seats[1]?.available === 'ready' && clients.get(two)?.seats[2]?.available === 'ready')
+    expect((await one.emitWithAck('room:configure', { ...scope(one), kind: 'smash-rules',
+      mode: 'chaos', arena: 'frozen', format: 'point', hazards: true })).ok).toBe(false)
+    expect((await one.emitWithAck('room:configure', { ...scope(one), kind: 'smash-rules',
+      mode: 'chaos', arena: 'frozen', format: 'series', hazards: true })).ok).toBe(true)
+    await waitFor(() => clients.get(two)?.smash?.rules.arena === 'frozen')
+    expect((await two.emitWithAck('room:configure', { ...scope(two), kind: 'smash-ultimate', ultimate: 'dash' })).ok).toBe(true)
+    await waitFor(() => clients.get(one)?.smash?.rules.ultimates[2] === 'dash')
+    await vote(one, 'room:ready')
+    await vote(two, 'room:ready')
+    step(COUNTDOWN_TICKS + 300)
+    await waitFor(() => clients.get(two)?.smash?.phase === 'rally')
+    const smash = room.smash!
+    const action = { ...scope(two), rally: smash.rally, kind: 'emote' as const, emote: 4, actionId: randomUUID() }
+    two.emit('input:action', action)
+    two.emit('input:action', action)
+    await waitFor(() => room.seats[2]?.queue.length === 1)
+    smash.players[2].pending = { shot: 'drop', aim: 1, at: smash.tick, until: smash.tick + 6 }
+    step()
+    await waitFor(() => [one, two].every(socket => clients.get(socket)?.smash?.players[2].emote?.index === 4))
+    expect(clients.get(one)?.smash?.players[2].pending).toBeNull()
+    expect(clients.get(two)?.smash?.players[2].pending?.aim).toBe(1)
+    expect(smash.event).toBe(1)
   })
 
   it('restores a Smash Rush seat mid-rally without advancing the shuttle while paused', async () => {

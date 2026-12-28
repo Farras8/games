@@ -3,6 +3,8 @@ import type { CookingDish, Direction, Dish, Item, PlayerId } from './model'
 export const PLAYERS: readonly PlayerId[] = [1, 2]
 export const DISHES = ['pickle', 'grilledFish', 'shrimpSatay'] as const
 export const HZ = 60
+export const EMOTE_VISIBLE_TICKS = 1.5 * HZ
+export const EMOTE_COOLDOWN_TICKS = 2 * HZ
 export const STEP_MS = 1000 / HZ
 export const COUNTDOWN_TICKS = 3 * HZ
 export const ROUND_TICKS = 120 * HZ

@@ -4,11 +4,12 @@ import type { Controls, MatchEvent, MatchState, PlayerId } from '../sim/model'
 import type { Challenge, Profile, Settings } from '../sim/catalog'
 import type { Series } from '../sim/series'
 import type { SmashFormat, SmashState, Technique } from '../games/smash-rush/sim'
+import type { Aim, Arena, SmashMode, Ultimate } from '../games/smash-rush/rules'
 
 import type { GameId } from './game-catalog'
 export { ROOM_ALPHABET, ROOM_CODE } from './game-catalog'
 
-export const PROTOCOL = 5
+export const PROTOCOL = 6
 export const RECOVERY_MS = 30_000
 export const MOVE_LEASE_MS = 300
 
@@ -52,6 +53,7 @@ export type Snapshot = RoomState & {
   match: MatchState
   outcome: ReturnType<typeof result> | null
   smash?: SmashState
+  smashLobby?: { challenge: Challenge | null, editVotes: Record<PlayerId, boolean> }
 }
 export type Session = { id: string, code: string, player: PlayerId, token: string }
 export type Failure = { ok: false, message: string, code?: 'expired' | 'duplicate' }
@@ -63,7 +65,7 @@ export type Vote = InRoom & { requestId: string, value: boolean }
 export type Input = { id: string, round: number, generation: number } & GameScope
 export type Move = Input & Direction & { sequence: number }
 export type Action = Input & { actionId: string, kind: 'interact' | 'drop' | 'dash' | 'emote' | 'throw' | 'ultimate' | 'racket',
-  target?: ActionHint | null, emote?: number, direction?: Direction, technique?: Technique, rally?: number }
+  target?: ActionHint | null, emote?: number, direction?: Direction, technique?: Technique, rally?: number, aim?: Aim }
 export type LobbyChange =
   | { kind: 'settings', settings: Settings }
   | { kind: 'profile', profile: Profile }
@@ -75,6 +77,11 @@ export type LobbyChange =
   | { kind: 'next-level' }
   | { kind: 'abandon-match' }
   | { kind: 'smash-format', format: SmashFormat }
+  | { kind: 'smash-rules', format: SmashFormat, mode: SmashMode, arena: Arena, hazards: boolean }
+  | { kind: 'smash-ultimate', ultimate: Ultimate }
+  | { kind: 'smash-challenge', challengeId: number | null }
+  | { kind: 'smash-challenge-vote', revision: number, value: boolean }
+  | { kind: 'smash-edit', value: boolean }
 export type ActionResult = Input & { actionId: string, tick: number, reply: Reply }
 
 export interface ClientEvents {

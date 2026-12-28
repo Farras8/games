@@ -15,7 +15,7 @@ export class LocalTouch {
   private readonly throws: Partial<Record<PlayerId, Direction>> = {}
   private playing = false
 
-  constructor(signal: AbortSignal, ready: (player: PlayerId) => void, emote: (player: PlayerId) => void) {
+  constructor(signal: AbortSignal, ready: (player: PlayerId) => void, emote: (player: PlayerId, button: HTMLButtonElement) => void) {
     const template = document.querySelector<HTMLTemplateElement>('#local-touch-template')!
     const panel = (player: PlayerId) => {
       const node = template.content.firstElementChild!.cloneNode(true) as HTMLElement
@@ -23,8 +23,10 @@ export class LocalTouch {
       node.setAttribute('aria-label', 'Kontrol Koki ' + player)
       node.querySelector('[data-title]')!.textContent = player === 1 ? '● Koki 1' : '◆ Koki 2'
       node.querySelector('[data-ready]')!.addEventListener('click', () => ready(player), { signal })
-      node.querySelector('[data-emote]')!.addEventListener('click', () => {
-        if (this.playing) emote(player)
+      const emoteButton = node.querySelector<HTMLButtonElement>('[data-emote]')!
+      emoteButton.setAttribute('aria-label', 'Pilih emote Koki ' + player)
+      emoteButton.addEventListener('click', () => {
+        if (this.playing) emote(player, emoteButton)
       }, { signal })
       this.root.append(node)
       return node

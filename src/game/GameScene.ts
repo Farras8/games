@@ -79,9 +79,7 @@ export class GameScene extends Phaser.Scene {
     this.effects.enabled = soundEnabled()
     this.hud.setSound(this.effects.enabled)
     this.presentation = new Presentation(this)
-    this.localTouch = new LocalTouch(signal, player => this.toggleReady(player), player => {
-      this.pendingEmotes[player] = this.setup.profiles[player].emote
-    })
+    this.localTouch = new LocalTouch(signal, player => this.toggleReady(player), (player, button) => this.emotes.toggle(player, button))
     this.goHome()
     this.online = new OnlineGame(this.hud, this.keyboard, this.presentation, this.effects, this.editor, practice => {
       this.practiceMap = practice
@@ -89,14 +87,17 @@ export class GameScene extends Phaser.Scene {
       if (practice) this.beginRound(1)
       else this.goHome()
     }, signal, this.entry)
-    this.emotes = new EmoteControls(signal, () => this.online.onlineEmotesActive
-      || (this.online.mode === 'local' && this.screen === 'playing' && !this.hud.guide.open && !this.editor.dialog.open
-        && this.state.expansion?.phase !== 'decider-countdown'), () => {
+    this.emotes = new EmoteControls(signal, () => !document.querySelector('dialog[open]') && (this.online.onlineEmotesActive
+      || (this.online.mode === 'local' && this.screen === 'playing' && !this.online.localTouchIssue
+        && this.state.expansion?.phase !== 'decider-countdown')), () => {
       if (this.online.mode === 'online') this.online.suspendMovement()
     }, (player, index) => {
       if (this.online.mode === 'online') {
         this.online.emote(index ?? this.online.preferredEmote)
-      } else this.pendingEmotes[this.practiceMap ? 1 : player] = index ?? this.setup.profiles[player].emote
+      } else {
+        const chef = this.practiceMap ? 1 : player
+        this.pendingEmotes[chef] = index ?? this.setup.profiles[chef].emote
+      }
     })
     document.getElementById('back-mode')!.addEventListener('click', () => this.online.home(), { signal })
     element('open-catalog').addEventListener('click', this.openCatalog, { signal })

@@ -2,7 +2,7 @@ import Phaser from 'phaser'
 import { COLUMNS, HATCH, ROWS, STATIONS } from '../sim/arena'
 import { chooseTarget } from '../sim/interaction'
 import type { Item, MatchEvent, MatchState, PlayerId, Position } from '../sim/model'
-import { CHOP_TICKS, COOK_TICKS, HZ, ITEMS, MENU, PLAYERS } from '../sim/rules'
+import { CHOP_TICKS, COOK_TICKS, EMOTE_VISIBLE_TICKS, HZ, ITEMS, MENU, PLAYERS } from '../sim/rules'
 import { waveAt } from '../sim/wave'
 import { APRONS, EMOTES, MAPS, POWERS, type Profile } from '../sim/catalog'
 import { beachRows, heatAreas, mapWave } from '../sim/hazards'
@@ -53,7 +53,9 @@ export class Presentation {
     this.effects = scene.add.graphics().setDepth(1)
     this.emphasis = scene.add.graphics().setDepth(2)
     this.sprites = { 1: this.chef(1), 2: this.chef(2) }
-    this.emotes = { 1: this.label(21), 2: this.label(21) }
+    const emoteLabel = () => this.label(32).setFontFamily('Apple Color Emoji, Segoe UI Emoji, Noto Color Emoji, sans-serif')
+      .setFontStyle('normal').setDepth(10).setVisible(false)
+    this.emotes = { 1: emoteLabel(), 2: emoteLabel() }
     this.power = this.label(26)
     this.held = { 1: this.itemBadge(null, 13), 2: this.itemBadge(null, 13) }
     this.prompts = { 1: this.label(15), 2: this.label(15) }
@@ -293,6 +295,7 @@ export class Presentation {
       message.until = 0
       message.label.setVisible(false)
     }
+    for (const emote of Object.values(this.emotes)) emote.setVisible(false)
   }
 
   receive(events: ReadonlyArray<MatchEvent>, tick: number) {
@@ -340,9 +343,16 @@ export class Presentation {
           + (onlinePlayer === player ? ' · Kamu' : ''))
       const effect = state.expansion?.effects[player]
       const emote = effect?.emote
-      this.emotes[player].setVisible(shown && Boolean(emote && state.tick - emote.at < 90)
-        && !(onlinePlayer && onlinePlayer !== player && this.hideOpponentEmotes))
-      if (emote) this.emotes[player].setText(EMOTES[emote.id]).setPosition(x + (player === 1 ? -28 : 28), y - 59 - (separation < 1.8 && player === 2 ? 14 : 0))
+      const emoteLabel = this.emotes[player]
+      const showEmote = shown && emote && state.tick - emote.at < EMOTE_VISIBLE_TICKS
+        && !(onlinePlayer && onlinePlayer !== player && this.hideOpponentEmotes)
+      emoteLabel.setVisible(Boolean(showEmote))
+      if (showEmote) {
+        emoteLabel.setText(EMOTES[emote.id]).setPosition(
+          Phaser.Math.Clamp(x + (player === 1 ? -33 : 33), 30, WIDTH - 30),
+          Math.max(27, y - 69 - (separation < 1.8 && player === 2 ? 14 : 0)),
+        )
+      }
       if (effect && (effect.boots > state.tick || effect.shield > state.tick || effect.dash)) {
         this.emphasis.lineStyle(4, effect.shield > state.tick ? 0xe3cb73 : 0xbaf5df, 0.8).strokeEllipse(x, y + 5, 52, 38)
       }

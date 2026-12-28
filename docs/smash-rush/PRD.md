@@ -2,7 +2,7 @@
 
 **PRD v1.0 · 28 Desember 2026 · Usulan untuk ditinjau sebelum implementasi**
 
-[Platform Duo Arcade](../platform/PRD.md) · [Acuan kontrol dan koneksi proyek](../online-mobile/PRD.md)
+[Pembaruan v2.0 · Ultimate Edition](PRD-v2.md) · [Platform Duo Arcade](../platform/PRD.md) · [Acuan kontrol dan koneksi proyek](../online-mobile/PRD.md)
 
 > Raka mundur mengantisipasi smash. Naya melompat, lalu menjatuhkan kok tipis di dekat net. Raka menjatuhkan diri dan berhasil mengangkat kok. Naya punya satu kesempatan untuk menutup reli sebelum Raka bangkit.
 

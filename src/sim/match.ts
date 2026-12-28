@@ -5,7 +5,7 @@ import { EMOTES, type Profile, type Settings } from './catalog'
 import { finishProcesses, score } from './kitchen'
 import type { Chef, FrameInput, MatchEvent, MatchState, PlayerId } from './model'
 import { moveChefs } from './movement'
-import { COUNTDOWN_TICKS, HZ, ROUND_TICKS } from './rules'
+import { COUNTDOWN_TICKS, EMOTE_COOLDOWN_TICKS, HZ, ROUND_TICKS } from './rules'
 import { updateWave } from './wave'
 import { createVoyage, isFever, stationsFor, updateVoyage } from './voyage'
 import { campaignActive, campaignBoss, campaignLevel, campaignStars } from './voyage-campaign'
@@ -85,12 +85,6 @@ function decider(state: MatchState, swap: boolean) {
 function stepExpanded(state: MatchState, exp: NonNullable<MatchState['expansion']>, input: FrameInput,
   expected: Partial<Record<PlayerId, ActionHint | null>> | undefined, events: MatchEvent[]) {
   if (exp.phase === 'done') return events
-  if (state.party) {
-    if (state.party.game !== 'chop' && !state.party.tieBreak) {
-      for (const player of activePlayers(state)) moveExpandedChef(state, player, input[player])
-    }
-    return updateParty(state, input, events) ? finish(state, events) : events
-  }
   if (exp.phase === 'decider-countdown') {
     state.tick += 1
     if (state.tick >= exp.phaseUntil) {
@@ -107,6 +101,19 @@ function stepExpanded(state: MatchState, exp: NonNullable<MatchState['expansion'
       state.voyage!.threat = null
     }
     return events
+  }
+  for (const player of activePlayers(state)) {
+    const choice = input[player].emote
+    const effect = exp.effects[player]
+    if (choice !== undefined && EMOTES[choice] && (!effect.emote || state.tick - effect.emote.at >= EMOTE_COOLDOWN_TICKS)) {
+      effect.emote = { id: choice, at: state.tick }
+    }
+  }
+  if (state.party) {
+    if (state.party.game !== 'chop' && !state.party.tieBreak) {
+      for (const player of activePlayers(state)) moveExpandedChef(state, player, input[player])
+    }
+    return updateParty(state, input, events) ? finish(state, events) : events
   }
   if (campaignActive(state) && campaignLevel(state).task === 'carry' && !state.voyage!.carry) {
     state.voyage!.carry = { at: { x: 7.5, y: 6.5 }, destination: { x: 7.5, y: 2.5 }, ready: {},
@@ -130,11 +137,6 @@ function stepExpanded(state: MatchState, exp: NonNullable<MatchState['expansion'
     state.floor = state.floor.filter(item => item.expiresAt > state.tick)
   }
   for (const player of activePlayers(state)) {
-    const choice = input[player].emote
-    const effect = exp.effects[player]
-    if (choice !== undefined && EMOTES[choice] && (!effect.emote || state.tick - effect.emote.at >= 2 * HZ)) {
-      effect.emote = { id: choice, at: state.tick }
-    }
     moveExpandedChef(state, player, input[player])
   }
   if (exp.phase === 'regular') pickPower(state, exp, events)

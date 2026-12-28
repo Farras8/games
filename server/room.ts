@@ -11,6 +11,7 @@ import { DAPUR, SMASH, releasedGames, type GameId } from '../src/shared/game-cat
 import { GameSelection } from './game-selection'
 import { serverGames } from './games'
 import { clearSmashInput, continueSmash, createSmash, opponents, stepSmash, type SmashInput, type SmashState } from '../src/games/smash-rush/sim'
+import { CHALLENGES, DEFAULT_RULES, ULTIMATES, validRules } from '../src/games/smash-rush/rules'
 import {
   MOVE_LEASE_MS, RECOVERY_MS,
   type Action, type ActionResult, type Availability, type ClientEvents, type Direction,
@@ -45,6 +46,8 @@ export class Room {
   match
   settings: Settings
   smash?: SmashState
+  private smashChallenge: Challenge | null = null
+  private smashEdit = { 1: false, 2: false }
   profiles = { 1: defaultProfile(1), 2: defaultProfile(2) }
   challenge: Challenge | null = null
   series = newSeries()
@@ -117,6 +120,7 @@ export class Room {
       this.series = newSeries()
       this.challenge = null
       this.smash = this.selection.gameId === SMASH ? createSmash('classic', randomInt(1, 3) as PlayerId) : undefined
+      this.smashChallenge = null
       this.newRound(this.match.round + 1)
       this.generation += 1
       this.transition('lobby', now)
@@ -168,12 +172,17 @@ export class Room {
       match: this.match,
       outcome: this.phase === 'results' && !this.smash ? this.game.result(this.match) : null,
       smash: this.smash,
+      smashLobby: this.smash && { challenge: this.smashChallenge, editVotes: this.smashEdit },
       settings: this.settings, profiles: this.profiles, challenge: this.challenge, series: this.series, endVotes: this.endVotes,
     }
     for (const player of PLAYERS) {
       const socket = this.seats[player]?.socket
       const match = this.game.view(this.match, player)
-      const view = match === this.match ? snapshot : { ...snapshot, match }
+      const smash = this.smash
+      const opponent = opponents(player)
+      const publicSmash = smash && { ...smash, players: { ...smash.players,
+        [opponent]: { ...smash.players[opponent], pending: null } } }
+      const view = match === this.match && !smash ? snapshot : { ...snapshot, match, smash: publicSmash }
       if (volatile) socket?.volatile.emit('match:snapshot', view)
       else socket?.emit('match:snapshot', view)
     }
@@ -183,6 +192,7 @@ export class Room {
     this.phase = phase
     this.phaseEpoch += 1
     this.abandonVotes = { 1: false, 2: false }
+    this.smashEdit = { 1: false, 2: false }
     this.activity = now
     resetMotion(this.match)
     if (this.smash) clearSmashInput(this.smash)
@@ -211,11 +221,45 @@ export class Room {
   configure(player: PlayerId, change: LobbyChange, now: number): Reply {
     if (this.switching) return { ok: false, message: 'Tunggu keputusan ganti game.' }
     const rejected = { ok: false as const, message: 'Pilihan tidak tersedia pada tahap ini.' }
-    if (this.smash && !['smash-format', 'profile', 'abandon-match'].includes(change.kind)) return rejected
-    if (change.kind === 'smash-format') {
-      if (!this.smash || this.phase !== 'lobby' || player !== 1 || !['classic', 'series', 'point'].includes(change.format)) return rejected
-      if (this.smash.format !== change.format) {
-        this.smash = createSmash(change.format, this.smash.firstServer)
+    if (typeof change.kind !== 'string') return rejected
+    if (this.smash && !change.kind.startsWith('smash-') && !['profile', 'abandon-match'].includes(change.kind)) return rejected
+    if (change.kind === 'smash-format' || change.kind === 'smash-rules') {
+      if (!this.smash || this.phase !== 'lobby' || player !== 1) return rejected
+      const rules = change.kind === 'smash-rules'
+        ? { ...this.smash.rules, mode: change.mode, arena: change.arena, hazards: change.hazards } : this.smash.rules
+      if (!validRules(rules.mode, rules.arena, rules.hazards, change.format)) return rejected
+      if (this.smash.format !== change.format || rules.mode !== this.smash.rules.mode
+        || rules.arena !== this.smash.rules.arena || rules.hazards !== this.smash.rules.hazards) {
+        this.smash = createSmash(change.format, this.smash.firstServer, rules)
+        this.smashChallenge = null
+        this.transition('lobby', now)
+      }
+    } else if (change.kind === 'smash-ultimate') {
+      if (this.phase !== 'lobby' || this.smash?.rules.mode !== 'chaos' || !ULTIMATES.includes(change.ultimate)) return rejected
+      this.smash.rules.ultimates[player] = change.ultimate
+      this.smashChallenge = null
+      this.transition('lobby', now)
+    } else if (change.kind === 'smash-challenge' || change.kind === 'smash-challenge-vote') {
+      if (this.phase !== 'lobby' || !this.smash || this.smash.team) return rejected
+      if (change.kind === 'smash-challenge') {
+        const id = change.challengeId
+        if (id !== null && (!Number.isInteger(id) || !CHALLENGES[id])) return rejected
+        this.smashChallenge = id === null ? null : { id, revision: this.phaseEpoch + 1, votes: { 1: false, 2: false } }
+        this.transition('lobby', now)
+      } else {
+        if (this.smashChallenge?.revision !== change.revision || typeof change.value !== 'boolean') return rejected
+        if (change.value) this.smashChallenge.votes[player] = true
+        else this.smashChallenge = null
+      }
+    } else if (change.kind === 'smash-edit') {
+      if (this.phase !== 'results' || this.smash?.phase !== 'finished' || typeof change.value !== 'boolean'
+        || !PLAYERS.every(id => this.seats[id]?.socket)) return rejected
+      this.smashEdit[player] = change.value
+      for (const seat of Object.values(this.seats)) if (seat) seat.vote = false
+      if (PLAYERS.every(id => this.smashEdit[id])) {
+        this.smash = createSmash(this.smash.format, opponents(this.smash.firstServer), this.smash.rules)
+        this.smashChallenge = null
+        this.newRound(this.match.round + 1)
         this.transition('lobby', now)
       }
     } else if (change.kind === 'abandon-match') {
@@ -226,7 +270,8 @@ export class Room {
       if (PLAYERS.every(id => this.abandonVotes[id])) {
         this.series = newSeries(this.series.bestTeam)
         this.challenge = null
-        if (this.smash) this.smash = createSmash(this.smash.format, this.smash.firstServer)
+        if (this.smash) this.smash = createSmash(this.smash.format, this.smash.firstServer, this.smash.rules)
+        this.smashChallenge = null
         this.newRound(this.match.round + 1)
         this.generation += 1
         this.transition('lobby', now)
@@ -298,7 +343,7 @@ export class Room {
   }
 
   vote(player: PlayerId, phase: Phase, value: boolean, now: number): Reply {
-    if (this.switching || PLAYERS.some(id => this.abandonVotes[id])) {
+    if (this.switching || PLAYERS.some(id => this.abandonVotes[id] || this.smashEdit[id])) {
       return { ok: false, message: 'Tunggu keputusan kedua pemain.' }
     }
     const seat = this.seats[player]
@@ -313,8 +358,12 @@ export class Room {
         if (phase === 'results') {
           this.newRound(this.match.round + 1)
           if (this.smash.phase === 'between') continueSmash(this.smash)
-          else this.smash = createSmash(this.smash.format, opponents(this.smash.firstServer))
+          else {
+            this.smash = createSmash(this.smash.format, opponents(this.smash.firstServer), this.smash.rules)
+            this.smashChallenge = null
+          }
         }
+        if (phase === 'lobby' && !PLAYERS.every(id => this.smashChallenge?.votes[id])) this.smashChallenge = null
       } else if (phase === 'results') {
         if (this.series.complete) {
           this.series = newSeries(this.series.bestTeam)
@@ -358,6 +407,7 @@ export class Room {
     seat.until = now + RECOVERY_MS
     this.selection.cancel('Pergantian dibatalkan karena koneksi terputus.')
     this.abandonVotes = { 1: false, 2: false }
+    this.smashEdit = { 1: false, 2: false }
     for (const other of Object.values(this.seats)) if (other) other.vote = false
     this.endVotes = { 1: false, 2: false }
     if (this.phase === 'playing' || this.phase === 'countdown') {
@@ -375,6 +425,8 @@ export class Room {
       this.profiles[2] = defaultProfile(2)
       for (const profiles of Object.values(this.gameProfiles)) profiles[2] = defaultProfile(2)
       this.challenge = null
+      this.smashChallenge = null
+      if (this.smash) this.smash.rules.ultimates[2] = DEFAULT_RULES.ultimates[2]
       if (this.seats[1]) this.seats[1].vote = false
       this.activity = now
       this.broadcast(now)
@@ -401,7 +453,9 @@ export class Room {
 
   action(player: PlayerId, payload: Action) {
     if (!this.matchesGame(payload)) return
-    if (this.smash ? payload.kind !== 'racket' || payload.rally !== this.smash.rally : payload.kind === 'racket') return
+    if (this.smash) {
+      if (!['racket', 'emote', 'ultimate'].includes(payload.kind) || payload.rally !== this.smash.rally) return
+    } else if (payload.kind === 'racket' || payload.rally !== undefined) return
     const seat = this.seats[player]!
     const saved = seat.actions.get(payload.actionId)
     if (saved && saved.generation === payload.generation && saved.round === payload.round) {
@@ -501,7 +555,10 @@ export class Room {
     }
     const frame: FrameInput = { 1: forPlayer(1), 2: forPlayer(2) }
     const previous = this.match.expansion?.phase
+    const tick = this.match.tick
     const events = this.game.step(this.match, frame, hints)
+    const emoteStarted = PLAYERS.some(player => frame[player].emote !== undefined
+      && this.match.expansion?.effects[player].emote?.at === tick)
     for (const player of PLAYERS) {
       const action = selected[player]
       if (!action) continue
@@ -529,7 +586,8 @@ export class Room {
         for (const [id, answer] of seat.actions) if (!answer) seat.actions.delete(id)
       }
       this.broadcast(now)
-    } else if (worldEvents.length || (this.match.tick % 3 === 0 && !this.match.voyage?.campaign?.transition)) this.broadcast(now, true)
+    } else if (emoteStarted) this.broadcast(now)
+    else if (worldEvents.length || (this.match.tick % 3 === 0 && !this.match.voyage?.campaign?.transition)) this.broadcast(now, true)
   }
 
   private tickSmash(state: SmashState, now: number) {
@@ -538,18 +596,22 @@ export class Room {
       const seat = this.seats[id]!
       const actions = seat.queue.splice(0)
       const direction = now - seat.movedAt < MOVE_LEASE_MS ? seat.movement.horizontal : 0
-      const ordered = actions.sort((a, b) => priority.indexOf(a.technique!) - priority.indexOf(b.technique!))
+      const ordered = actions.filter(action => action.kind === 'racket')
+        .sort((a, b) => priority.indexOf(a.technique!) - priority.indexOf(b.technique!))
       const jump = ordered.some(action => action.technique === 'jump')
-      const technique = ordered.find(action => action.technique !== 'jump')?.technique
+      const swing = ordered.find(action => action.technique !== 'jump')
       for (const action of actions) this.confirm(seat, action, { ok: true })
-      return { direction, jump, technique }
+      const ultimate = actions.find(action => action.kind === 'ultimate')
+      return { direction, jump, technique: swing?.technique, aim: swing?.aim,
+        ultimate: ultimate && (ultimate.aim ?? 0), emote: actions.find(action => action.kind === 'emote')?.emote }
     }
     const previous = state.phase
+    const previousEvent = state.event
     stepSmash(state, { 1: input(1), 2: input(2) })
     if (state.phase === 'between' || state.phase === 'finished') {
       this.transition('results', now)
       this.broadcast(now)
-    } else if (previous !== state.phase) {
+    } else if (previous !== state.phase || state.event !== previousEvent) {
       this.broadcast(now)
     } else if (state.tick % 3 === 0) this.broadcast(now, true)
   }

@@ -162,6 +162,7 @@ export function createGameServer({ origins, now = Date.now, automatic = true }: 
       if (!budget() || !payload) return
       const member = current(payload.id)
       const independent = payload.kind === 'profile' || payload.kind === 'challenge-vote'
+        || payload.kind === 'smash-ultimate' || payload.kind === 'smash-challenge-vote'
       if (!member || payload.round !== member.room.match.round
         || (!independent && !phaseMatches(member.room, payload))) return invoke(ack, fail('Pilihan lobi sudah berubah.'))
       invoke(ack, member.room.configure(member.player, payload, now()))
@@ -220,6 +221,7 @@ export function createGameServer({ origins, now = Date.now, automatic = true }: 
       if (!budget() || !payload || !validKey(payload.actionId) || !['interact', 'drop', 'dash', 'emote', 'throw', 'ultimate', 'racket'].includes(payload.kind)) return
       if (payload.kind === 'racket' && (!integer(payload.rally)
         || !['hit', 'lob', 'drop', 'smash', 'jump', 'dive'].includes(payload.technique ?? ''))) return
+      if (payload.aim !== undefined && !axis(payload.aim)) return
       if (payload.kind === 'throw' && (!payload.direction || ![-1, 0, 1].includes(payload.direction.horizontal)
         || ![-1, 0, 1].includes(payload.direction.vertical) || (!payload.direction.horizontal && !payload.direction.vertical))) return
       if (payload.kind === 'emote' && (!integer(payload.emote) || payload.emote >= 5)) return

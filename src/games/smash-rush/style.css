@@ -88,6 +88,7 @@
 .smash-athlete strong { font-size: 28px; font-variant-numeric: tabular-nums; line-height: 1; }
 .smash-athlete progress { grid-column: 1 / -1; width: 100%; height: 6px; accent-color: var(--smash-lime); }
 .smash-athlete:nth-child(3) progress { accent-color: #fd967d; }
+.smash-athlete progress[data-low="true"] { accent-color: #ffcb75; }
 .smash-center { grid-template-columns: 1fr; text-align: center; color: var(--smash-muted); font-size: 12px; }
 .smash-stage { position: relative; display: grid; place-items: center; min-height: 0; overflow: hidden; border: 1px solid var(--smash-line); border-radius: 12px; background: #13263d; }
 .smash-stage canvas { width: 100%; height: 100%; max-height: 65dvh; object-fit: contain; display: block; }
@@ -117,6 +118,21 @@
 .smash-shots { display: grid; grid-template-columns: repeat(2, minmax(44px, 1fr)); gap: 4px; }
 .smash-shots button { min-width: 44px; padding: 4px 7px; font-size: 12px; touch-action: none; }
 .smash-shots [data-shot="hit"] { background: var(--smash-lime); color: #181f25; }
+.smash-shots:has(.smash-ultimate:not([hidden])) { grid-template-columns: repeat(3, minmax(44px, 1fr)); }
+.smash-shots .smash-ultimate { grid-column: 3; grid-row: 1 / 3; background: #395174; }
+.smash-touch:nth-child(2) .smash-shots:has(.smash-ultimate:not([hidden])) { direction: rtl; }
+.smash-options input[type="checkbox"], .smash-root dialog input[type="checkbox"] { min-height: 0; width: auto; }
+.smash-cue { position: absolute; top: 8px; color: var(--smash-ink); font-size: 12px; padding: 3px 7px; background: #20344ce8; border-radius: 6px; }
+.smash-cue[data-id="cue-1"] { left: 8px; }
+.smash-cue[data-id="cue-2"] { right: 8px; }
+.smash-cue:empty { display: none; }
+.smash-emotes { position: absolute; inset: auto 4px 4px; display: flex; justify-content: space-between; pointer-events: none; }
+.smash-emotes button { pointer-events: auto; touch-action: manipulation; min-width: 44px; padding-inline: 6px; font-size: 12px; }
+.smash-emotes [data-id="emote-2"] { margin-inline-start: auto; }
+.smash-emotes [data-id="emote-picker"] { position: absolute; bottom: 47px; left: 0; display: flex; gap: 4px; background: #152537; padding: 4px; border-radius: 8px; }
+.smash-emotes [data-id="emote-picker"].smash-emote-right { left: auto; right: 0; }
+.smash-emotes [data-id="emote-picker"] button { font-size: 18px; }
+.smash-overlay button { touch-action: manipulation; }
 .arcade-dialog details { margin-block: 11px; }
 .arcade-dialog summary { min-height: 30px; cursor: pointer; font-weight: 660; }
 
