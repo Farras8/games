@@ -1,23 +1,13 @@
 import { io, type Socket } from 'socket.io-client'
 import {
-  PROTOCOL, ROOM_CODE, type Action, type Availability, type ClientEvents, type Direction,
+  PROTOCOL, type Action, type Availability, type ClientEvents, type Direction,
   type LobbyChange, type Reply, type RoomSnapshot, type ServerEvents, type Session,
 } from '../shared/protocol'
+import { SESSION_KEY } from '../platform/session'
+import { DAPUR, type GameId } from '../shared/game-catalog'
 
-const STORAGE = 'dapur-kapal-oleng-room'
 export function requestId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
-}
-
-export function storedSession(): Session | null {
-  try {
-    const value = JSON.parse(sessionStorage.getItem(STORAGE) ?? 'null')
-    return value && typeof value.id === 'string' && typeof value.token === 'string'
-      && typeof value.code === 'string' && ROOM_CODE.test(value.code)
-      && (value.player === 1 || value.player === 2) ? value : null
-  } catch {
-    return null
-  }
 }
 
 type Callbacks = {
@@ -43,7 +33,14 @@ export class OnlineClient {
   private sequence = 0
   private sessionNonce = 0
 
-  constructor(private readonly callbacks: Callbacks) {}
+  private callbacks?: Callbacks
+
+  subscribe(callbacks: Callbacks, signal: AbortSignal) {
+    this.callbacks = callbacks
+    signal.addEventListener('abort', () => {
+      if (this.callbacks === callbacks) this.callbacks = undefined
+    }, { once: true })
+  }
 
   private connection() {
     if (this.socket) return this.socket
@@ -55,7 +52,7 @@ export class OnlineClient {
     socket.on('connect', () => {
       this.connected = true
       if (this.session && !this.joining) void this.restore()
-      else this.callbacks.changed()
+      else this.callbacks?.changed()
     })
     socket.on('disconnect', () => {
       this.connected = false
@@ -63,24 +60,26 @@ export class OnlineClient {
         this.notice = 'Koneksi terputus. Menyambung kembali…'
         this.recovery ??= setTimeout(() => this.end('Sesi tidak dapat dipulihkan. Buat room baru.'), 36_000)
       }
-      this.callbacks.changed()
+      this.callbacks?.changed()
     })
     socket.on('match:snapshot', snapshot => {
       if (this.closed || snapshot.id !== this.session?.id || snapshot.revision <= (this.snapshot?.revision ?? 0)) return
-      if (snapshot.generation !== this.snapshot?.generation) this.sequence = 0
+      if (snapshot.generation !== this.snapshot?.generation || snapshot.gameEpoch !== this.snapshot?.gameEpoch) this.sequence = 0
       this.snapshot = snapshot
-      this.callbacks.changed()
+      this.callbacks?.changed()
     })
     socket.on('timing:probe', reply => reply())
     socket.on('match:event', event => {
       const snapshot = this.snapshot
       if (!this.closed && snapshot && event.id === this.session?.id && event.round === snapshot.round
-        && event.generation === snapshot.generation) this.callbacks.events(event)
+        && event.gameId === snapshot.gameId && event.gameEpoch === snapshot.gameEpoch
+        && event.generation === snapshot.generation) this.callbacks?.events(event)
     })
     socket.on('action:result', result => {
       const snapshot = this.snapshot
       if (!this.closed && snapshot && result.id === this.session?.id && result.round === snapshot.round
-        && result.generation === snapshot.generation) this.callbacks.action(result)
+        && result.gameId === snapshot.gameId && result.gameEpoch === snapshot.gameEpoch
+        && result.generation === snapshot.generation) this.callbacks?.action(result)
     })
     socket.on('room:closed', notice => {
       if (notice.id === this.session?.id) {
@@ -108,20 +107,20 @@ export class OnlineClient {
     })
   }
 
-  async enter(kind: 'create' | 'join', code = '') {
+  async enter(kind: 'create' | 'join', code = '', gameId: GameId = DAPUR) {
     if (this.busy || (this.session && !this.closed)) return
     this.snapshot = null
     this.closed = false
-    const key = kind + ':' + code
+    const key = kind + ':' + code + ':' + gameId
     if (key !== this.ticket?.key) this.ticket = { key, requestId: requestId() }
     const entry = { version: PROTOCOL, requestId: this.ticket!.requestId }
     await this.admit((socket, finish) => {
-      if (kind === 'create') socket.timeout(5000).emit('room:create', entry, finish)
+      if (kind === 'create') socket.timeout(5000).emit('room:create', { ...entry, gameId }, finish)
       else socket.timeout(5000).emit('room:join', { ...entry, code }, finish)
     })
   }
 
-  async restore(saved = this.session) {
+  async restore(saved = this.session, quiet = false) {
     if (!saved || this.busy) return
     this.session = saved
     this.recovery ??= setTimeout(() => this.end('Sesi tidak dapat dipulihkan. Buat room baru.'), 36_000)
@@ -129,24 +128,25 @@ export class OnlineClient {
       socket.timeout(5000).emit('room:resume', {
         version: PROTOCOL, requestId: requestId(), id: saved.id, token: saved.token,
       }, finish)
-    }, true)
+    }, true, quiet)
   }
 
   private async admit(
     send: (socket: Socket<ServerEvents, ClientEvents>, finish: (error: Error | null, result: Reply<Session>) => void) => void,
     resuming = false,
+    quiet = false,
   ) {
     const socket = this.connection()
     if (!socket) {
       this.notice = 'Mode online belum tersedia. Kamu tetap bisa memilih Main Lokal.'
       if (resuming) this.end(this.notice)
-      else this.callbacks.changed()
+      else this.callbacks?.changed()
       return
     }
     const nonce = this.sessionNonce
     this.busy = this.joining = true
     this.notice = resuming ? 'Memulihkan kursi…' : 'Menghubungi server…'
-    this.callbacks.changed()
+    if (!quiet) this.callbacks?.changed()
     if (await this.waitForConnection(socket) && nonce === this.sessionNonce) {
       await new Promise<void>(resolve => send(socket, (error, result) => {
         if (nonce === this.sessionNonce) {
@@ -154,7 +154,7 @@ export class OnlineClient {
           else if (!result.ok) {
             this.ticket = undefined
             this.notice = result.message
-            if (resuming && result.code === 'duplicate' && this.duplicateAttempts < 3) {
+            if (resuming && !quiet && result.code === 'duplicate' && this.duplicateAttempts < 3) {
               this.duplicateAttempts += 1
               clearTimeout(this.retryResume)
               this.retryResume = setTimeout(() => void this.restore(), 450)
@@ -167,17 +167,17 @@ export class OnlineClient {
             this.ticket = undefined
             this.session = result.value
             this.notice = resuming ? 'Tersambung kembali' : ''
-            try { sessionStorage.setItem(STORAGE, JSON.stringify(this.session)) } catch { /* storage is optional */ }
+            try { sessionStorage.setItem(SESSION_KEY, JSON.stringify(this.session)) } catch { /* storage is optional */ }
             socket.emit('room:availability', { id: this.session.id, available: this.availability })
           }
         }
         resolve()
       }))
-    } else this.notice = 'Mode online belum tersedia. Coba lagi atau pilih Main Lokal.'
+    } else if (nonce === this.sessionNonce) this.notice = 'Mode online belum tersedia. Coba lagi atau pilih Main Lokal.'
     if (nonce !== this.sessionNonce) return
     this.busy = this.joining = false
     if (!this.session && this.notice) socket.disconnect()
-    this.callbacks.changed()
+    if (!quiet) this.callbacks?.changed()
   }
 
   setAvailability(available: Availability) {
@@ -205,9 +205,9 @@ export class OnlineClient {
       this.busy = false
       if (!error) this.ticket = undefined
       this.notice = error ? 'Server belum mengonfirmasi. Coba lagi.' : reply.ok ? '' : reply.message
-      this.callbacks.changed()
+      this.callbacks?.changed()
     })
-    this.callbacks.changed()
+    this.callbacks?.changed()
   }
 
   pause() {
@@ -219,16 +219,17 @@ export class OnlineClient {
       id: snap.id, round: snap.round, phaseEpoch: snap.phaseEpoch, requestId: requestId(),
     }, (error, reply) => {
       this.notice = error ? 'Jeda belum dikonfirmasi. Coba lagi.' : reply.ok ? '' : reply.message
-      this.callbacks.changed()
+      this.callbacks?.changed()
     })
-    this.callbacks.changed()
+    this.callbacks?.changed()
   }
 
   move(direction: Direction) {
     const snap = this.snapshot
     if (!snap || snap.phase !== 'playing' || !this.socket?.connected) return
     this.socket.emit('input:move', {
-      id: snap.id, round: snap.round, generation: snap.generation, sequence: ++this.sequence, ...direction,
+      id: snap.id, gameId: snap.gameId, gameEpoch: snap.gameEpoch,
+      round: snap.round, generation: snap.generation, sequence: ++this.sequence, ...direction,
     })
   }
 
@@ -242,7 +243,7 @@ export class OnlineClient {
       (error, reply) => {
         if (this.session?.id === snap.id) {
           this.notice = error ? 'Server belum mengonfirmasi.' : reply.ok ? '' : reply.message
-          this.callbacks.changed()
+          this.callbacks?.changed()
         }
         resolve()
       }))
@@ -252,8 +253,28 @@ export class OnlineClient {
     const snap = this.snapshot
     if (!snap || snap.phase !== 'playing' || !this.socket?.connected) return
     const actionId = requestId()
-    this.socket.emit('input:action', { id: snap.id, round: snap.round, generation: snap.generation, actionId, kind, target, emote, direction })
+    this.socket.emit('input:action', { id: snap.id, gameId: snap.gameId, gameEpoch: snap.gameEpoch,
+      round: snap.round, generation: snap.generation, actionId, kind, target, emote, direction })
     return actionId
+  }
+
+  async selectGame(command: { destination: GameId }
+    | { proposalId: string, response: 'accept' | 'decline' | 'cancel' }
+    | { proposalId: string, success: boolean }): Promise<Reply> {
+    const socket = this.socket
+    const snap = this.snapshot
+    if (!socket?.connected || !snap) return { ok: false, message: 'Koneksi ke room terputus.' }
+    const scope = { id: snap.id, round: snap.round, phaseEpoch: snap.phaseEpoch,
+      gameId: snap.gameId, gameEpoch: snap.gameEpoch }
+    const reply = new Promise<Reply>(resolve => {
+      const finish = (error: Error | null, result: Reply) =>
+        resolve(error ? { ok: false, message: 'Server belum mengonfirmasi. Coba lagi.' } : result)
+      if ('destination' in command) {
+        socket.timeout(5000).emit('room:propose-game', { ...scope, ...command, requestId: requestId() }, finish)
+      } else if ('response' in command) socket.timeout(5000).emit('room:respond-game', { ...scope, ...command }, finish)
+      else socket.timeout(5000).emit('room:game-loaded', { ...scope, ...command }, finish)
+    })
+    return reply
   }
 
   async leave() {
@@ -275,15 +296,24 @@ export class OnlineClient {
     clearTimeout(this.recovery)
     clearTimeout(this.retryResume)
     this.recovery = undefined
-    try { sessionStorage.removeItem(STORAGE) } catch { /* storage is optional */ }
+    try { sessionStorage.removeItem(SESSION_KEY) } catch { /* storage is optional */ }
     this.socket?.disconnect()
-    this.callbacks.changed()
+    this.callbacks?.changed()
   }
 
   dispose() {
+    this.sessionNonce += 1
     clearTimeout(this.recovery)
     clearTimeout(this.retryResume)
     this.socket?.removeAllListeners()
     this.socket?.disconnect()
+    this.socket = undefined
+    this.recovery = this.retryResume = undefined
+    this.snapshot = null
+    this.session = null
+    this.busy = this.joining = this.connected = this.closed = false
+    this.notice = ''
+    this.ticket = undefined
+    this.availability = 'hidden'
   }
 }

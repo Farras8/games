@@ -10,6 +10,7 @@ import { ABILITIES } from '../sim/voyage'
 import { CAMPAIGN } from '../sim/voyage-campaign'
 import { unlockedLevel, voyageBook } from './voyage-log'
 import { PARTY_GAMES } from '../sim/party'
+import { displayName, saveDisplayName } from '../platform/preferences'
 
 export const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 export type Setup = { settings: Settings, profiles: Record<PlayerId, Profile>, challenge: Challenge | null, voyageRules?: boolean }
@@ -17,12 +18,14 @@ export type Change = (change: LobbyChange, player?: PlayerId) => void
 
 export function storedProfile(player: PlayerId) {
   try {
-    return cleanProfile(JSON.parse(localStorage.getItem('dapur-profile-' + player) ?? 'null'), player)
+    const profile = cleanProfile(JSON.parse(localStorage.getItem('dapur-profile-' + player) ?? 'null'), player)
+    return { ...profile, name: displayName(player) ?? profile.name }
   } catch {
-    return cleanProfile(null, player)
+    return { ...cleanProfile(null, player), name: displayName(player) ?? '' }
   }
 }
 export function saveProfile(profile: Profile, player: PlayerId) {
+  if (profile.name !== displayName(player)) saveDisplayName(player, profile.name)
   try { localStorage.setItem('dapur-profile-' + player, JSON.stringify(profile)) } catch { /* optional */ }
 }
 

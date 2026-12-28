@@ -123,14 +123,42 @@ describe('online room', () => {
     expect(room.match.tick).toBe(20)
   })
 
+  it('rejects an unreleased game and keeps both seats when both players abandon a paused match', async () => {
+    const { one, two, first, second, room } = await play()
+    let snap = clients.get(one)!
+    const scope = () => ({ id: snap.id, round: snap.round, phaseEpoch: snap.phaseEpoch })
+    const pause = await one.emitWithAck('match:pause', { ...scope(), requestId: randomUUID() })
+    expect(pause.ok).toBe(true)
+    await waitFor(() => clients.get(one)?.phase === 'paused' && clients.get(two)?.phase === 'paused')
+    snap = clients.get(one)!
+    expect((await one.emitWithAck('room:configure', { ...scope(), kind: 'abandon-match' })).ok).toBe(true)
+    expect(room.phase).toBe('paused')
+    expect((await vote(two, 'match:continue')).ok).toBe(false)
+    expect((await two.emitWithAck('room:configure', { ...scope(), kind: 'abandon-match' })).ok).toBe(true)
+    await waitFor(() => clients.get(one)?.phase === 'lobby' && clients.get(two)?.phase === 'lobby')
+    snap = clients.get(one)!
+    expect(snap.code).toBe(first.code)
+    expect(room.seats[1]?.token).toBe(first.token)
+    expect(room.seats[2]?.token).toBe(second.token)
+    expect(snap.series.rounds).toHaveLength(0)
+    expect(snap.seats[1]?.vote).toBe(false)
+    const result = await one.emitWithAck('room:propose-game', {
+      ...scope(), ...room.gameScope, requestId: randomUUID(),
+      destination: 'unreleased' as unknown as typeof snap.gameId,
+    })
+    expect(result).toMatchObject({ ok: false, message: 'Game tujuan belum tersedia.' })
+    expect(room.switching).toBe(false)
+  })
+
   it('uses the socket seat and movement lease, ignoring old input generations', async () => {
     const { one, room, first } = await play()
     const { generation } = clients.get(one)!
-    one.emit('input:move', { id: first.id, generation: generation - 1, round: 1, sequence: 2, horizontal: 1, vertical: 0 })
+    one.emit('input:move', { ...room.gameScope, id: first.id, generation: generation - 1, round: 1, sequence: 2, horizontal: 1, vertical: 0 })
+    one.emit('input:move', { ...room.gameScope, gameEpoch: 1, id: first.id, generation, round: 1, sequence: 2, horizontal: 1, vertical: 0 })
     await flush()
     step(3)
     expect(room.match.chefs[1].position.x).toBe(4.5)
-    one.emit('input:move', { id: first.id, generation, round: 1, sequence: 1, horizontal: 1, vertical: 0 })
+    one.emit('input:move', { ...room.gameScope, id: first.id, generation, round: 1, sequence: 1, horizontal: 1, vertical: 0 })
     await waitFor(() => room.seats[1]?.movement.horizontal === 1)
     step(4)
     expect(room.match.chefs[1].position.x).toBeGreaterThan(4.5)
@@ -147,6 +175,7 @@ describe('online room', () => {
     room.match.chefs[1].position = room.match.chefs[2].position = { x: 7.5, y: 1.5 }
     for (const id of [1, 2] as const) room.match.chefs[id].held = 'shrimpSatay'
     const action = {
+      ...room.gameScope,
       id: first.id, round: 1, generation, actionId: randomUUID(), kind: 'interact',
       target: { id: 'serve-8', kind: 'serve' },
     } as const
@@ -262,6 +291,7 @@ describe('online room', () => {
     room.match.chefs[1].position = { x: 6.5, y: 6.5 }
     const active = clients.get(one)!
     const request = {
+      ...room.gameScope,
       id: active.id, round: active.round, generation: active.generation,
       actionId: randomUUID(), kind: 'throw', direction: { horizontal: 1, vertical: 0 },
     } as const

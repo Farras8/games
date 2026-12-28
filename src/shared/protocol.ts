@@ -4,9 +4,10 @@ import type { Controls, MatchEvent, MatchState, PlayerId } from '../sim/model'
 import type { Challenge, Profile, Settings } from '../sim/catalog'
 import type { Series } from '../sim/series'
 
-export const PROTOCOL = 3
-export const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-export const ROOM_CODE = /^[A-HJ-NP-Z2-9]{6}$/
+import type { GameId } from './game-catalog'
+export { ROOM_ALPHABET, ROOM_CODE } from './game-catalog'
+
+export const PROTOCOL = 4
 export const RECOVERY_MS = 30_000
 export const MOVE_LEASE_MS = 300
 
@@ -15,6 +16,15 @@ export type Direction = Pick<Controls, 'horizontal' | 'vertical'>
 export type Availability = 'ready' | 'rotate' | 'window' | 'guide' | 'hidden' | 'practice'
 export type PauseReason = 'manual' | Exclude<Availability, 'ready'> | 'disconnect'
 export type SeatStatus = { connected: boolean, vote: boolean, available: Availability, until: number | null }
+export type GameScope = { gameId: GameId, gameEpoch: number }
+export type RoomGameProposal = {
+  id: string
+  destination: GameId
+  by: PlayerId
+  stage: 'confirm' | 'load'
+  deadline: number
+  loaded: Record<PlayerId, boolean>
+}
 export type RoomState = {
   id: string
   code: string
@@ -30,8 +40,11 @@ export type RoomState = {
   challenge: Challenge | null
   series: Series
   endVotes: Record<PlayerId, boolean>
+  abandonVotes: Record<PlayerId, boolean>
   voyageRules?: boolean
-}
+  gameProposal: RoomGameProposal | null
+  gameNotice: string
+} & GameScope
 export type Snapshot = RoomState & {
   generation: number
   movement: Record<PlayerId, Direction & { sequence: number }>
@@ -45,7 +58,7 @@ export type Ack<T = void> = (response: Reply<T>) => void
 export type Entry = { requestId: string, version: number }
 export type InRoom = { id: string, round: number, phaseEpoch: number }
 export type Vote = InRoom & { requestId: string, value: boolean }
-export type Input = { id: string, round: number, generation: number }
+export type Input = { id: string, round: number, generation: number } & GameScope
 export type Move = Input & Direction & { sequence: number }
 export type Action = Input & { actionId: string, kind: 'interact' | 'drop' | 'dash' | 'emote' | 'throw' | 'ultimate',
   target?: ActionHint | null, emote?: number, direction?: Direction }
@@ -58,10 +71,11 @@ export type LobbyChange =
   | { kind: 'end-series' }
   | { kind: 'end-voyage' }
   | { kind: 'next-level' }
-export type ActionResult = { id: string, round: number, generation: number, actionId: string, tick: number, reply: Reply }
+  | { kind: 'abandon-match' }
+export type ActionResult = Input & { actionId: string, tick: number, reply: Reply }
 
 export interface ClientEvents {
-  'room:create': (entry: Entry, ack: Ack<Session>) => void
+  'room:create': (entry: Entry & { gameId?: GameId }, ack: Ack<Session>) => void
   'room:join': (entry: Entry & { code: string }, ack: Ack<Session>) => void
   'room:resume': (entry: Entry & { id: string, token: string }, ack: Ack<Session>) => void
   'room:ready': (vote: Vote, ack: Ack) => void
@@ -69,6 +83,9 @@ export interface ClientEvents {
   'match:rematch': (vote: Vote, ack: Ack) => void
   'room:availability': (presence: { id: string, available: Availability }) => void
   'room:configure': (change: InRoom & LobbyChange, ack: Ack) => void
+  'room:propose-game': (request: InRoom & GameScope & { requestId: string, destination: GameId }, ack: Ack) => void
+  'room:respond-game': (request: InRoom & GameScope & { proposalId: string, response: 'accept' | 'decline' | 'cancel' }, ack: Ack) => void
+  'room:game-loaded': (request: InRoom & GameScope & { proposalId: string, success: boolean }, ack: Ack) => void
   'match:pause': (request: InRoom & { requestId: string }, ack: Ack) => void
   'room:leave': (request: { id: string, requestId: string }, ack: Ack) => void
   'input:move': (move: Move) => void
@@ -78,7 +95,7 @@ export interface ClientEvents {
 export interface ServerEvents {
   'timing:probe': (ack: () => void) => void
   'match:snapshot': (snapshot: Snapshot & { phaseEpoch: number }) => void
-  'match:event': (batch: { id: string, round: number, generation: number, tick: number, events: MatchEvent[] }) => void
+  'match:event': (batch: Input & { tick: number, events: MatchEvent[] }) => void
   'action:result': (result: ActionResult) => void
   'room:closed': (notice: { id: string, message: string, series?: Series }) => void
 }

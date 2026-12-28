@@ -1,0 +1,169 @@
+:root { color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #111a18; }
+[hidden] { display: none !important; }
+
+.arcade, .arcade-dialog {
+  color: #f8f1d9;
+  font-family: system-ui, sans-serif;
+  --ink: #f8f1d9;
+  --soft: #b8c9bc;
+  --lime: #e2f391;
+  --edge: #3e5146;
+}
+.arcade {
+  min-height: 100dvh;
+  background: radial-gradient(ellipse at 45% -30%, #2e493d 0%, #16231e 50%, #111a18 80%);
+}
+.arcade-header, .catalog { width: min(calc(100% - 72px), 1180px); margin-inline: auto; }
+.arcade-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 76px;
+  gap: 12px;
+  border-bottom: 1px solid var(--edge);
+}
+.wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink);
+  text-decoration: none;
+  font-weight: 800;
+  letter-spacing: -.035em;
+  white-space: nowrap;
+  font-size: 22px;
+}
+.wordmark-icon {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 8px;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--lime);
+  box-shadow: inset 0 -3px #aab95f;
+}
+.wordmark-icon i { border-radius: 4px; background: #233120; }
+.wordmark-icon i:last-child { margin-block: 6px 0; opacity: .65; }
+.arcade-nav, .catalog-actions, .game-card-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.arcade :is(button, a), .arcade-dialog button { -webkit-tap-highlight-color: transparent; }
+.arcade :is(button, a):focus-visible, .arcade-dialog :is(button, input):focus-visible {
+  outline: 2px solid var(--lime);
+  outline-offset: 3px;
+}
+.arcade-nav button, .arcade-button, .icon-button {
+  min-height: 44px;
+  padding: 8px 13px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 670;
+  color: var(--ink);
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+}
+.arcade-nav button:hover, .icon-button:hover { background: #ffffff12; }
+.arcade-button { background: var(--lime); color: #202d20; padding-inline: 18px; }
+.arcade-button:hover { background: #f1ffb3; }
+.arcade-button.secondary { background: #21342a; border-color: #4b6050; color: var(--ink); }
+.arcade-button.secondary:hover { background: #304637; }
+.catalog { padding-block: 48px 55px; }
+.catalog-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: end;
+  gap: 18px;
+  margin-bottom: 24px;
+}
+.catalog-heading h1 {
+  margin: 0;
+  color: var(--ink);
+  font: 700 clamp(37px, 6.8vw, 78px)/.99 Georgia, serif;
+  letter-spacing: -.06em;
+}
+#catalog-status { color: var(--soft); margin: 0 0 17px; }
+.game-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr)); gap: 18px; }
+.game-card {
+  display: flex;
+  isolation: isolate;
+  position: relative;
+  align-items: end;
+  min-height: clamp(365px, 43vw, 490px);
+  border: 1px solid #53695a;
+  border-radius: 19px;
+  overflow: hidden;
+  background: #182e28;
+}
+.game-cover { position: absolute; z-index: -2; inset: 0; background-size: cover; background-position: center; }
+.kitchen-cover { background-image: url('./dapur-cover.webp'); background-position: center 48%; }
+.game-card::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: linear-gradient(90deg, #0e201de8, #0e201da6 44%, transparent 80%),
+    linear-gradient(0deg, #0e201d 0%, transparent 72%);
+}
+.game-card-content { padding: clamp(20px, 3.4vw, 42px); width: min(100%, 570px); }
+.game-card h2 {
+  margin: 7px 0 12px;
+  font: 700 clamp(32px, 5vw, 61px)/1 Georgia, serif;
+  letter-spacing: -.045em;
+  text-wrap: balance;
+}
+.game-category, .game-modes { margin: 0; color: #e2f391; font-weight: 700; font-size: 13px; }
+.game-description { max-width: 37ch; margin: 0 0 14px; color: #f1ecd6; line-height: 1.48; }
+.game-modes { color: #d1e1d1; margin-bottom: 17px; }
+.arcade-dialog {
+  width: min(calc(100% - 28px), 460px);
+  max-height: calc(100dvh - 24px);
+  padding: 23px;
+  border: 1px solid #5a725d;
+  border-radius: 16px;
+  background: #1e3128;
+}
+.arcade-dialog::backdrop { background: #0a100de0; }
+.arcade-dialog h2 { font: 700 27px/1.1 Georgia, serif; margin: 0; }
+.arcade-dialog p, .arcade-help { font-size: 14px; line-height: 1.45; }
+.arcade-dialog p, .arcade-help dd { color: var(--soft); }
+.arcade-dialog-heading { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.arcade-help dt { font-weight: 750; }
+.arcade-help dd { margin: 2px 0 12px; }
+.arcade-dialog label { display: grid; gap: 5px; margin-bottom: 12px; }
+.arcade-dialog input {
+  min-height: 44px;
+  padding: 8px 10px;
+  color: var(--ink);
+  background: #14261e;
+  border: 1px solid #587363;
+  border-radius: 7px;
+  font: inherit;
+}
+.icon-button { font-size: 23px; min-width: 44px; padding: 0; }
+#game-host:focus { outline: none; }
+
+@media (max-width: 640px) {
+  .arcade-header, .catalog { width: calc(100% - 28px); }
+  .arcade-header { min-height: 60px; gap: 4px; }
+  .wordmark { font-size: 17px; gap: 5px; }
+  .wordmark-icon { width: 26px; height: 26px; padding: 6px; }
+  .arcade-nav { gap: 0; justify-content: end; }
+  .arcade-nav button { min-width: 44px; padding-inline: 5px; font-size: 12px; }
+  .catalog { padding-block: 26px 32px; }
+  .catalog-heading { align-items: start; flex-direction: column; gap: 13px; margin-bottom: 14px; }
+  .game-cards { grid-template-columns: 1fr; gap: 12px; }
+  .game-card { min-height: 0; display: grid; grid-template-columns: 33% minmax(0, 1fr); border-radius: 13px; }
+  .game-card::before { display: none; }
+  .game-cover { position: static; height: 100%; min-height: 150px; background-position: 57% center; }
+  .game-card-content { padding: 12px; }
+  .game-card h2 { font-size: clamp(21px, 5.4vw, 34px); margin-block: 5px 7px; text-wrap: initial; }
+  .game-description { font-size: 13px; margin-bottom: 9px; }
+  .game-modes, .game-category { font-size: 11px; }
+  .game-modes { margin-bottom: 10px; }
+  .game-card-actions { gap: 5px; }
+  .game-card-actions button { padding-inline: 8px; font-size: 12px; }
+}

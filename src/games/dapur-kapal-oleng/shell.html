@@ -1,0 +1,193 @@
+<main class="app">
+      <header class="masthead">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">⚓︎</span>
+          <div><h1>Dapur Kapal Oleng</h1><p>Arcade versus untuk dua pemain</p></div>
+        </div>
+        <div class="toolbar">
+          <button class="quiet" id="open-catalog" type="button">Katalog</button>
+          <button class="quiet" id="back-mode" type="button" hidden>Cara Main</button>
+          <button class="quiet" id="local-rules" type="button" hidden>Aturan &amp; Koki</button>
+          <button class="quiet guide-trigger" id="open-guide" type="button" aria-haspopup="dialog" aria-controls="play-guide">
+            <span aria-hidden="true">📖</span> Panduan
+          </button>
+          <button class="quiet" id="sound" type="button" aria-pressed="true">Suara aktif</button>
+          <button class="quiet" id="pause" type="button" disabled>Jeda <kbd>Esc</kbd></button>
+        </div>
+      </header>
+
+      <div class="layout">
+        <section class="playfield" aria-label="Pertandingan">
+          <div class="scoreboard">
+            <div class="score-card p1">
+              <span><b aria-hidden="true">●</b> <span id="score-name-1">Koki 1</span> <small id="online-you-1" hidden>· Kamu</small></span>
+              <strong id="score-1">0</strong>
+              <small id="combo-1" class="combo" hidden></small>
+            </div>
+            <div class="round-clock"><span id="round-label">Ronde 1</span><strong id="timer">02:00</strong></div>
+            <div class="score-card p2">
+              <span><b aria-hidden="true">◆</b> <span id="score-name-2">Koki 2</span> <small id="online-you-2" hidden>· Kamu</small></span>
+              <strong id="score-2">0</strong>
+              <small id="combo-2" class="combo" hidden></small>
+            </div>
+          </div>
+
+          <div class="viewport">
+            <div id="arena" role="img" aria-label="Dek dapur dengan dua rak bahan untuk tiap resep, dua talenan, satu kompor tengah, loket di atas, dan tong di bawah."></div>
+            <div class="wave-banner" id="wave" role="status" hidden></div>
+            <div class="event-banner" id="event-banner" hidden></div>
+            <div class="curtain" id="curtain">
+              <div class="dialog" id="status-dialog" aria-live="polite">
+                <div class="dialog-mark" aria-hidden="true">⚓︎</div>
+                <h2>Siap, Koki?</h2>
+                <p id="status-message">Lihat tiket, olah bahan, lalu balapan ke loket saji.</p>
+                <div id="dialog-actions"></div>
+              </div>
+            </div>
+          </div>
+          <div class="deck-status">
+            <div><span class="dot" aria-hidden="true"></span><span id="match-status">Menunggu kedua koki siap</span></div>
+            <span id="priority">Prioritas seri: P1</span>
+            <button class="quiet" id="end-series" type="button" hidden>Akhiri sebagai Seri</button>
+          </div>
+          <p id="practice-notice" class="online-notice" hidden></p>
+        </section>
+
+        <aside class="sidebar" aria-label="Tiket dan kontrol">
+          <section class="orders">
+            <h2>Tiket pesanan</h2>
+            <ul id="orders"></ul>
+          </section>
+
+          <section class="players">
+            <h2>Kontrol</h2>
+            <p class="online-keys">WASD · E · Q atau panah · K · L untuk kokimu.</p>
+            <div class="control-card p1">
+              <div class="control-heading"><h3><b aria-hidden="true">●</b> Koki 1</h3><span id="held-1">Tangan kosong</span></div>
+              <div class="keys"><span><kbd>W A S D</kbd> Jalan</span><span><kbd>E</kbd> Aksi</span><span><kbd>Q</kbd> Taruh</span></div>
+              <button class="ready-button" id="ready-1" type="button" aria-pressed="false">Koki 1 siap</button>
+            </div>
+            <div class="control-card p2">
+              <div class="control-heading"><h3><b aria-hidden="true">◆</b> Koki 2</h3><span id="held-2">Tangan kosong</span></div>
+              <div class="keys"><span><kbd>← ↑ ↓ →</kbd> Jalan</span><span><kbd>K</kbd> Aksi</span><span><kbd>L</kbd> Taruh</span></div>
+              <button class="ready-button" id="ready-2" type="button" aria-pressed="false">Koki 2 siap</button>
+            </div>
+          </section>
+        </aside>
+        <div id="touch-controls" hidden>
+          <div class="touch-left"><div id="joystick" data-stick role="img" aria-label="Joystick gerak"><span></span></div></div>
+          <div class="touch-right">
+            <span id="touch-held">Tangan kosong</span><span id="touch-stove"></span>
+            <button id="touch-action" data-action type="button">Aksi</button>
+            <button id="touch-drop" data-drop type="button">Taruh</button>
+            <div class="touch-extra"><button id="touch-dash" data-dash type="button" aria-label="Dash" hidden>⚡</button><button id="touch-emote" type="button" aria-label="Pilih emote">☺</button><button id="touch-ultimate" data-ultimate type="button" aria-label="Ultimate" hidden>★</button></div>
+            <span id="touch-feedback" role="status"></span>
+          </div>
+        </div>
+        <div id="local-touch" hidden></div>
+        <template id="local-touch-template">
+          <div class="local-touch-player" role="group">
+            <strong data-title></strong>
+            <span data-held>Tangan kosong</span>
+            <button data-ready type="button">Siap</button>
+            <div class="local-touch-actions">
+              <button data-action type="button">Aksi</button>
+              <button data-drop type="button">Taruh</button>
+              <button data-dash type="button" aria-label="Dash" hidden>⚡</button>
+              <button data-emote type="button" aria-label="Emote">☺</button>
+              <button data-ultimate type="button" aria-label="Ultimate" hidden>★</button>
+            </div>
+            <div data-stick role="img" aria-label="Joystick gerak"><span></span></div>
+          </div>
+        </template>
+        <div id="local-turn" class="online-notice" role="status" hidden></div>
+        <span id="touch-priority" hidden></span>
+      </div>
+      <section class="online-panel" id="mode-panel" aria-labelledby="mode-title" hidden>
+        <div class="mode-intro">
+          <div aria-hidden="true" class="mode-anchor">⚓</div>
+          <h2 id="mode-title">Pilih cara bermain</h2>
+          <p id="mode-description">Adu cepat masak selama dua menit.</p>
+        </div>
+        <div id="mode-home" class="mode-buttons">
+          <button class="primary" id="select-online" type="button">Main Online</button>
+          <button class="quiet" id="select-local" type="button">Main Lokal</button>
+          <button class="quiet" id="select-practice" type="button">Latihan</button>
+          <label class="control-mode">Kontrol <select id="control-mode"><option value="auto">Otomatis</option><option value="touch">Sentuh</option><option value="keyboard">Keyboard</option></select></label>
+          <p class="mobile-mode-note">Putar HP mendatar. Main Lokal untuk dua koki di satu HP. Latihan untuk satu koki.</p>
+        </div>
+        <div id="online-entry" hidden>
+          <div class="entry-buttons">
+            <button class="primary" id="create-room" type="button">Buat Room</button>
+            <button class="quiet" id="retry-entry" type="button" hidden>Coba Lagi</button>
+          </div>
+          <form id="join-room">
+            <label for="room-code-input">Kode undangan</label>
+            <div class="join-fields">
+              <input id="room-code-input" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="K7M4TX">
+              <button class="primary" id="join-submit" type="submit">Gabung</button>
+            </div>
+            <p id="code-error" class="entry-error" role="alert"></p>
+          </form>
+          <button class="quiet" id="entry-back" type="button">Kembali</button>
+          <button class="quiet" id="entry-local" type="button">Main Lokal</button>
+        </div>
+        <div id="room-lobby" hidden>
+          <div class="invite-box">
+            <div><span>Kode room</span><strong id="room-code"></strong></div>
+            <button class="quiet" id="share-room" type="button">Bagikan</button>
+            <button class="quiet" id="copy-room" type="button">Salin Link</button>
+            <button class="quiet" id="show-room-qr" type="button" aria-expanded="false" aria-controls="room-qr">Kode QR</button>
+            <input id="room-link" readonly aria-label="Link undangan">
+          </div>
+          <figure id="room-qr" hidden>
+            <canvas id="room-qr-image" role="img" aria-label="Kode QR untuk membuka link undangan"></canvas>
+            <figcaption>Pindai untuk membuka undangan.</figcaption>
+          </figure>
+          <div class="room-seats">
+            <div class="control-card p1"><strong>● Koki 1 <span id="room-you-1"></span></strong><p id="room-seat-1"></p></div>
+            <div class="control-card p2"><strong>◆ Koki 2 <span id="room-you-2"></span></strong><p id="room-seat-2"></p></div>
+          </div>
+          <div class="entry-buttons">
+            <button class="primary" id="room-ready" type="button">Siap</button>
+            <button class="quiet" id="room-rules" type="button">Aturan &amp; Koki</button>
+            <button class="quiet" id="room-practice" type="button">Latihan</button>
+            <button class="quiet" id="room-switch" type="button" hidden>Ganti game</button>
+            <button class="quiet" id="resume-lobby" type="button" hidden>Coba Lagi</button>
+            <button class="quiet" id="leave-lobby" type="button">Keluar</button>
+          </div>
+          <details id="touch-settings">
+            <summary>Pengaturan kontrol HP</summary>
+            <div id="room-control-mode"></div>
+            <label><input id="left-handed" type="checkbox"> Joystick di kanan</label>
+            <label for="stick-size">Ukuran joystick</label>
+            <select id="stick-size"><option value="96">Ringkas</option><option value="108">Sedang</option><option value="120">Besar</option></select>
+          </details>
+        </div>
+        <p class="online-notice" id="online-notice" role="status"></p>
+      </section>
+    </main>
+    <dialog class="guide" id="lobby-editor" aria-labelledby="lobby-editor-title">
+      <header class="guide-header"><h2 id="lobby-editor-title">Aturan &amp; Koki</h2><form method="dialog"><button class="guide-close" aria-label="Tutup pengaturan">×</button></form></header>
+      <div id="lobby-editor-content" class="expansion-content"></div>
+    </dialog>
+    <dialog class="guide card-dialog" id="result-card" aria-labelledby="card-title">
+      <header class="guide-header"><h2 id="card-title">Kartu pertandingan</h2><form method="dialog"><button class="guide-close" aria-label="Tutup kartu">×</button></form></header>
+      <div class="expansion-content">
+        <canvas id="card-canvas" aria-label="Pratinjau kartu pertandingan"></canvas>
+        <label><input type="checkbox" id="card-alias"> Samarkan nama</label>
+        <div class="entry-buttons"><button class="primary" id="card-download" type="button">Unduh PNG</button><button class="quiet" id="card-share" type="button">Bagikan</button></div>
+        <p id="card-message" role="status"></p>
+      </div>
+    </dialog>
+    <div id="emote-picker" role="group" aria-label="Pilih emote" hidden></div>
+    <dialog class="guide leave-dialog" id="leave-room-dialog" aria-labelledby="leave-title">
+      <header class="guide-header"><h2 id="leave-title">Keluar dari room?</h2></header>
+      <form method="dialog" class="guide-page">
+        <p>Keluar akan mengakhiri ronde untuk kalian berdua.</p>
+        <div class="entry-buttons">
+          <button class="quiet" value="cancel" autofocus>Tetap Bermain</button>
+          <button class="primary" value="leave">Keluar</button>
+        </div>
+      </form>
+    </dialog>

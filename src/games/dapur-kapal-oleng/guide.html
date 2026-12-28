@@ -1,0 +1,160 @@
+<dialog class="guide" id="play-guide" aria-labelledby="guide-title">
+      <header class="guide-header">
+        <h2 id="guide-title" tabindex="-1" autofocus>Buku Panduan Koki</h2>
+        <form method="dialog">
+          <button class="guide-close" type="submit" aria-label="Tutup panduan">×</button>
+        </form>
+      </header>
+      <div class="guide-tabs" role="tablist" aria-label="Bab buku panduan">
+        <button type="button" role="tab" id="guide-tab-start" aria-selected="true" aria-controls="guide-start">Mulai</button>
+        <button type="button" role="tab" id="guide-tab-kitchen" aria-selected="false" aria-controls="guide-kitchen" tabindex="-1">Masak</button>
+        <button type="button" role="tab" id="guide-tab-modes" aria-selected="false" aria-controls="guide-modes" tabindex="-1">Mode &amp; Map</button>
+        <button type="button" role="tab" id="guide-tab-arcade" aria-selected="false" aria-controls="guide-arcade" tabindex="-1">Arcade</button>
+        <button type="button" role="tab" id="guide-tab-voyage" aria-selected="false" aria-controls="guide-voyage" tabindex="-1">Grand Voyage</button>
+        <button type="button" role="tab" id="guide-tab-online" aria-selected="false" aria-controls="guide-online" tabindex="-1">Mabar</button>
+        <button type="button" role="tab" id="guide-tab-profile" aria-selected="false" aria-controls="guide-profile" tabindex="-1">Profil &amp; Hasil</button>
+      </div>
+      <div class="guide-reader">
+        <section class="guide-chapter" id="guide-start" role="tabpanel" aria-labelledby="guide-tab-start" tabindex="0">
+          <h3>Dua koki, satu dapur</h3>
+          <p>Dapur Kapal Oleng adalah game masak arcade untuk dua orang. Kalian berbagi rak bahan, talenan, dan satu kompor. Ambil bahan, olah sesuai tiket, lalu antar ke loket saji di atas dek. Di Classic Versus, skor tertinggi setelah dua menit menang.</p>
+          <aside class="guide-callout" id="guide-context" hidden>
+            <strong id="guide-current"></strong><p id="guide-objective"></p><p id="guide-expansion"></p>
+          </aside>
+          <div class="guide-columns">
+            <section>
+              <h4>Pilih cara bermain</h4>
+              <dl class="guide-list">
+                <div><dt>Main Lokal</dt><dd>Berdua di satu perangkat. Di HP mendatar, tiap koki punya joystick dan tombol di sisinya. Di laptop, gunakan dua set tombol keyboard.</dd></div>
+                <div><dt>Main Online</dt><dd>Buat room dan undang teman. Masing-masing perangkat mengendalikan satu koki.</dd></div>
+                <div><dt>Latihan</dt><dd>Coba resep sendiri. Buka menu jeda untuk mengganti map, mengulang latihan, atau mencoba bonus.</dd></div>
+              </dl>
+            </section>
+            <section>
+              <h4>Kontrol keyboard lokal</h4>
+              <table class="guide-controls">
+                <thead><tr><th scope="col">Aksi</th><th scope="col">● Koki 1</th><th scope="col">◆ Koki 2</th></tr></thead>
+                <tbody>
+                  <tr><th scope="row">Jalan</th><td><kbd>W A S D</kbd></td><td><kbd>← ↑ ↓ →</kbd></td></tr>
+                  <tr><th scope="row">Siap / aksi</th><td><kbd>E</kbd></td><td><kbd>K</kbd></td></tr>
+                  <tr><th scope="row">Taruh / Lempar</th><td><kbd>Q</kbd></td><td><kbd>L</kbd></td></tr>
+                  <tr><th scope="row">Dash jika aktif</th><td><kbd>Shift kiri</kbd></td><td><kbd>Shift kanan</kbd></td></tr>
+                  <tr><th scope="row">Ultimate jika aktif</th><td><kbd>F</kbd></td><td><kbd>J</kbd></td></tr>
+                  <tr><th scope="row">Emote</th><td><kbd>R</kbd></td><td><kbd>O</kbd></td></tr>
+                  <tr><th scope="row">Jeda</th><td colspan="2"><kbd>Esc</kbd></td></tr>
+                </tbody>
+              </table>
+              <p>Di HP, pakai joystick dan tombol di layar. Buka bab <strong>Mabar</strong> untuk panduan kontrol sentuh.</p>
+            </section>
+          </div>
+        </section>
+        <section class="guide-chapter" id="guide-kitchen" role="tabpanel" aria-labelledby="guide-tab-kitchen" tabindex="0" hidden>
+          <h3>Dari rak ke loket saji</h3>
+          <ol class="guide-steps">
+            <li><strong>Baca tiket.</strong> Nama dan ikon menunjukkan sajian yang bisa diberi poin. Tiap koki bisa membawa satu barang.</li>
+            <li><strong>Dekati alat dan tekan Aksi.</strong> Petunjuk berubah sesuai posisi dan bawaanmu, misalnya <strong>Ambil</strong>, <strong>Potong</strong>, <strong>Masak</strong>, atau <strong>Angkat</strong>.</li>
+            <li><strong>Antar ke loket di bagian atas dek.</strong> Koki pertama yang menyajikan menu dengan tiket aktif mendapat poin. Setelah diklaim, tiket itu terbuka lagi setelah hitung mundur.</li>
+          </ol>
+          <h4>Resep dan poin dasar</h4>
+          <p>Acar, ikan bakar, dan sate udang tersedia di mode dasar. Di Grand Voyage, ikuti tiket untuk melihat resep kombinasi yang sedang aktif.</p>
+          <ul class="guide-recipes" id="guide-recipes"></ul>
+          <div class="guide-callout">
+            <p><strong>Contoh ikan bakar.</strong> Ambil ikan dari rak, masukkan ke kompor, lalu tunggu sekitar tiga detik. Saat muncul <strong>Angkat</strong>, kembali dengan tangan kosong sebelum tiga detik berikutnya habis. Sajikan saat tiket ikan aktif untuk mendapat 110 poin.</p>
+            <p><strong>Kompor bersama.</strong> Dalam mode versus, hanya pemasaknya yang bisa mengangkat hasil. Di Co-op Survival, Dapur Duet, dan kampanye, temanmu juga bisa mengangkatnya.</p>
+          </div>
+          <p><strong>Taruh</strong> meletakkan barang di dek agar bisa dipungut siapa pun. Untuk membuang, dekati tong di bagian bawah dan tekan <strong>Buang</strong>. Panah bahaya menunjukkan arah geser. Jika sajian matang muncul dari palka, pungut dan antar saat tiketnya aktif.</p>
+        </section>
+        <section class="guide-chapter" id="guide-modes" role="tabpanel" aria-labelledby="guide-tab-modes" tabindex="0" hidden>
+          <div class="guide-columns">
+            <section>
+              <h3>Pilihan permainan</h3>
+              <p>Di <strong>Aturan &amp; Koki</strong>, pilih Dapur Duet, Duel Dek, Grand Voyage, atau Party Chaos. Di Selat Kembar, tahan Taruh, arahkan joystick, lalu lepas untuk melempar. Pasangan yang tangannya kosong bisa menekan <strong>Tangkap</strong>.</p>
+              <dl class="guide-list" id="guide-mode-list"></dl>
+            </section>
+            <section>
+              <h3>Enam map dan bahayanya</h3>
+              <dl class="guide-list" id="guide-map-list"></dl>
+            </section>
+          </div>
+          <div class="guide-callout">
+            <p>Pilih <strong>Aturan &amp; Koki</strong> sebelum menekan Siap untuk mengatur mode, map, dan format. <strong>Best of 3</strong> dimenangkan oleh koki yang meraih dua kemenangan.</p>
+            <p><strong>Sudden Death.</strong> Saat hasil seri dan aturan ini aktif, keduanya kembali ke posisi awal dan berlomba menyajikan satu Acar kilat. Sajian sah pertama menentukan pemenang.</p>
+          </div>
+        </section>
+        <section class="guide-chapter" id="guide-arcade" role="tabpanel" aria-labelledby="guide-tab-arcade" tabindex="0" hidden>
+          <h3>Bonus dan gangguan</h3>
+          <p>Paket Arcade bisa diaktifkan di Classic Versus dan Latihan. Chaos Mode serta Co-op Survival langsung memakai bonus Arcade. Speed Run memakai dash dengan target jumlah sajian.</p>
+          <dl class="guide-list">
+            <div><dt>Dash</dt><dd>Jaga arah gerak sambil menekan <strong>Shift</strong> atau tombol kilat. Koki melesat pendek dan perlu lima detik sebelum bisa dash lagi.</dd></div>
+            <div><dt>Combo</dt><dd>Sajikan lagi dalam 10 detik. Pesanan kedua mendapat +10, ketiga +20, lalu +30 per sajian. Masakan yang hangus memutus rangkaian.</dd></div>
+            <div><dt>Pesanan kapten</dt><dd>Kejar tiket bermarkah mahkota sebelum waktunya habis. Nilai dasar jadi 2×, lalu bonus combo ditambahkan. Double Score tersimpan untuk sajian biasa berikutnya jika kamu memenuhi pesanan kapten.</dd></div>
+            <div><dt>Kejadian Chaos</dt><dd>Badai mendorong koki, kapal berputar mengubah arah barang, dan kompor rusak mencegah masakan baru untuk sementara. Perhatikan peringatan di atas dek.</dd></div>
+          </dl>
+          <h4>Enam power-up</h4>
+          <p>Injak ikon berbingkai emas di dek untuk mengambil bonus. Pantau ikon dan sisa durasinya di dekat skor.</p>
+          <dl class="guide-list guide-power-list" id="guide-power-list"></dl>
+        </section>
+        <section class="guide-chapter" id="guide-voyage" role="tabpanel" aria-labelledby="guide-tab-voyage" tabindex="0" hidden>
+          <h3>Mulai di Selat Kembar</h3>
+          <p>Buka <strong>Aturan &amp; Koki → Mode → Dapur Duet · Selat Kembar</strong>. Sajikan enam hidangan bersama dalam dua menit. Tiket burger terbuka setelah 20 detik. Untuk mencoba sendiri, buka <strong>Latihan → Jeda → Alat Latihan → Latihan Selat Kembar</strong>.</p>
+          <ol class="guide-steps">
+            <li><strong>Olah bahan.</strong> Tekan Aksi di talenan untuk memulai indikator. Tekan Aksi lagi di zona hijau untuk hasil sempurna atau di zona kuning untuk hasil baik. Setelah dua kali meleset, alat menyelesaikannya dengan kualitas dasar. <strong>Timing santai</strong> di lobi memperlebar jendela sempurna.</li>
+            <li><strong>Susun burger.</strong> Panggang daging dan potong selada. Dekati meja susun dengan masing-masing komponen untuk menambahkan roti, daging panggang, dan selada potong. Setelah ketiga slot terisi, ambil burger dengan tangan kosong dan antar ke loket.</li>
+            <li><strong>Oper melewati retakan.</strong> Tahan <strong>Taruh / Lempar</strong> atau <kbd>Q</kbd>/<kbd>L</kbd>, arahkan, lalu lepas. Pasangan dengan tangan kosong menekan <strong>Tangkap</strong> ketika barang mendekat. Saat dek terbelah, kamu masih bisa memutar lewat ujung dek.</li>
+          </ol>
+          <div class="guide-callout">
+            <p><strong>Kualitas dan estafet.</strong> Sajian berkualitas dua bintang memberi +10, dan tiga bintang memberi +25. Angkat saat muncul tanda ★ untuk langsung menyiapkan Dash. Di Dapur Duet dan kampanye, hidangan yang dikerjakan berdua memberi +20. Coba satu koki memasukkan ikan ke kompor dan satu lagi mengangkatnya.</p>
+            <p><strong>Fever Time.</strong> Dalam 20 detik terakhir Dapur Duet dan Duel Dek, tiap sajian mendapat tambahan 50% poin dasar. Dash yang dipakai saat Fever siap lagi setelah dua detik.</p>
+          </div>
+          <h4>Duel Dek</h4>
+          <p>Di <strong>Aturan &amp; Koki</strong>, tentukan apakah Sabotase dan Ultimate aktif. Dengan Sabotase aktif, ambil peti saat tangan kosong, lalu tekan <strong>Gunakan</strong>. Poin sajian mengisi meter Ultimate. Saat penuh, tekan tombol bintang di HP atau <kbd>F</kbd>/<kbd>J</kbd> sesuai koki di keyboard.</p>
+          <details>
+            <summary>Efek sabotase dan Ultimate</summary>
+            <dl class="guide-list" id="guide-sabotage-list"></dl>
+            <dl class="guide-list" id="guide-ultimate-list"></dl>
+          </details>
+          <h4>Kampanye Grand Voyage</h4>
+          <p>Pilih <strong>Grand Voyage</strong> di menu Mode, lalu lihat target level dan syarat bintangnya di lobi. Satu bintang membuka level berikutnya. Boss mengganti pesanan di setiap fase. Dekati peti berat dan tekan <strong>Angkat bersama</strong> dengan kedua koki, lalu gerakkan keduanya searah ke tanda hijau. Bintang tersimpan di browser perangkat yang kamu pakai.</p>
+          <h4>Party Chaos</h4>
+          <p>Pilih satu mini game atau <strong>Best of 5 acak</strong>. Tiga kemenangan menutup seri. Ronde seri masuk ke Chop Master selama sepuluh detik. Di Blind Cooking, satu koki membacakan urutan bahan dan satu lagi memilih bahan, lalu peran bertukar di tengah ronde.</p>
+          <details>
+            <summary>Tujuan sepuluh mini game</summary>
+            <dl class="guide-list" id="guide-party-list"></dl>
+          </details>
+        </section>
+        <section class="guide-chapter" id="guide-online" role="tabpanel" aria-labelledby="guide-tab-online" tabindex="0" hidden>
+          <h3>Main dari dua perangkat</h3>
+          <ol class="guide-steps">
+            <li>Pilih <strong>Main Online → Buat Room</strong>. Undang satu teman lewat link, kode enam karakter, atau QR.</li>
+            <li>Teman membuka link dan menekan <strong>Gabung</strong>, atau memasukkan kode dari menu Main Online. Cek tanda <strong>Kamu</strong> untuk mengenali kokimu.</li>
+            <li>Pemilik room memilih aturan. Keduanya menekan <strong>Siap</strong> untuk memulai hitung mundur. Kamu juga bisa masuk <strong>Latihan</strong> sambil menunggu teman.</li>
+          </ol>
+          <div class="guide-columns">
+            <section>
+              <h4>Di HP</h4>
+              <p>Putar HP mendatar. <strong>Main Lokal</strong> menampilkan dua joystick di satu layar. <strong>Main Online</strong> dan <strong>Latihan</strong> menampilkan satu joystick per HP. Tahan joystick untuk jalan, ketuk <strong>Aksi</strong> untuk berinteraksi, atau <strong>Taruh</strong> untuk meletakkan barang. Gunakan tombol kilat untuk dash saat tersedia.</p>
+              <p>Kalau joystick belum muncul, pilih <strong>Kontrol → Sentuh</strong> di beranda. Di lobi online, buka <strong>Pengaturan kontrol HP</strong>. Saat Main Lokal atau Latihan, buka <strong>Jeda → Pengaturan Kontrol</strong> untuk menyesuaikan joystick.</p>
+            </section>
+            <section>
+              <h4>Di laptop</h4>
+              <p>Gunakan <kbd>W A S D</kbd> · <kbd>E</kbd> · <kbd>Q</kbd> atau panah · <kbd>K</kbd> · <kbd>L</kbd> untuk kokimu sendiri. <kbd>Shift</kbd> memicu dash jika aktif. Ketuk <kbd>R</kbd> atau <kbd>O</kbd> untuk emote cepat, atau tahan untuk membuka pilihan.</p>
+            </section>
+          </div>
+          <div class="guide-callout">
+            <p><strong>Jeda dan kembali bermain.</strong> Membuka Panduan saat ronde aktif menjeda pertandingan. Setelah menutup buku, kedua koki menekan <strong>Lanjut</strong> saat main online atau berdua di satu HP. Di Latihan, cukup tekan <strong>Lanjut</strong> sekali.</p>
+            <p><strong>Koneksi putus.</strong> Kursimu disimpan selama 30 detik setelah server mendeteksi putus. Kembali dari tab yang sama, tunggu pemulihan, lalu keduanya pilih <strong>Lanjut</strong>. Untuk tanding ulang, keduanya perlu menyetujui ronde baru.</p>
+          </div>
+        </section>
+        <section class="guide-chapter" id="guide-profile" role="tabpanel" aria-labelledby="guide-tab-profile" tabindex="0" hidden>
+          <h3>Profil, tantangan, dan hasil</h3>
+          <dl class="guide-list">
+            <div><dt>Nama dan kostum</dt><dd>Buka <strong>Aturan &amp; Koki</strong> untuk memilih nama panggilan, karakter, warna apron, topi, aksesori, dan emote cepat. Lingkaran dan wajik tetap membedakan kedua koki.</dd></div>
+            <div><dt>Emote</dt><dd>Ketuk <kbd>R</kbd> untuk Koki 1 atau <kbd>O</kbd> untuk Koki 2 saat main lokal. Tahan tombol, pilih dengan arah gerak kokimu, lalu lepaskan. Di HP, gunakan tombol wajah.</dd></div>
+            <div><dt>Tantangan bersama</dt><dd>Pilih <strong>Acak Tantangan</strong> sebelum mulai. Keduanya perlu memilih <strong>Setuju</strong>. Kamu bisa mengacak ulang atau melewatinya.</dd></div>
+            <div><dt>Hasil pertandingan</dt><dd>Lihat skor dan sajian kedua koki. Speed Run menampilkan jumlah pesanan, Co-op menampilkan hasil tim, dan Best of 3 menampilkan kemenangan ronde.</dd></div>
+            <div><dt>Kartu hasil</dt><dd>Setelah pertandingan selesai, pilih <strong>Lihat Kartu → Unduh PNG</strong> atau <strong>Bagikan</strong> jika didukung perangkat. Pilih <strong>Samarkan nama</strong> untuk menampilkan Koki 1 dan Koki 2.</dd></div>
+          </dl>
+          <label class="guide-option"><input id="hide-emotes" type="checkbox"> Sembunyikan emote lawan di perangkat ini</label>
+        </section>
+      </div>
+    </dialog>

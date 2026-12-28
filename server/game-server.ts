@@ -8,6 +8,7 @@ import {
 } from '../src/shared/protocol'
 import { STEP_MS } from '../src/sim/rules'
 import { Room, type Peer } from './room'
+import { DAPUR, releasedGames, type GameId } from '../src/shared/game-catalog'
 
 type Options = { origins: string[], now?: () => number, automatic?: boolean }
 const AVAILABLE: Availability[] = ['ready', 'rotate', 'window', 'guide', 'hidden', 'practice']
@@ -54,12 +55,12 @@ export function createGameServer({ origins, now = Date.now, automatic = true }: 
     return current.count <= 90
   }
 
-  function newRoom() {
+  function newRoom(gameId: GameId) {
     let code: string
     do {
       code = Array.from({ length: 6 }, () => ROOM_ALPHABET[randomInt(ROOM_ALPHABET.length)]).join('')
     } while (codes.has(code))
-    const room = new Room(code, now(), remove)
+    const room = new Room(code, now(), remove, gameId)
     rooms.set(room.id, room)
     codes.set(code, room)
     return room
@@ -111,19 +112,21 @@ export function createGameServer({ origins, now = Date.now, automatic = true }: 
       invoke(ack, fail('Muat ulang game untuk memakai versi yang sama.'))
       return false
     }
-    function enter(type: 'create' | 'join', payload: Entry & { code?: string }, ack: Ack<Session>) {
+    function enter(type: 'create' | 'join', payload: Entry & { code?: string, gameId?: GameId }, ack: Ack<Session>) {
       if (typeof ack !== 'function' || !validEntry(payload, ack)) return
       const code = typeof payload.code === 'string' ? payload.code.trim().toUpperCase() : ''
-      const request = type + ':' + code + ':' + payload.requestId
+      const gameId = payload.gameId ?? DAPUR
+      if (type === 'create' && !releasedGames.includes(gameId)) return invoke(ack, fail('Game belum tersedia.'))
+      const request = type + ':' + (type === 'create' ? gameId : code) + ':' + payload.requestId
       const saved = admissions.get(request)
       if (saved && rooms.get(saved.id)?.seats[saved.player]?.token === saved.token) return resume(saved.id, saved.token, ack)
       if (current(session?.id)) return invoke(ack, fail('Keluar dari room saat ini dulu.'))
       if (!allowAttempt(socket)) return invoke(ack, fail('Terlalu banyak percobaan. Coba sebentar lagi.'))
       if (type === 'join' && !ROOM_CODE.test(code)) return invoke(ack, fail('Masukkan kode room enam karakter yang sah.'))
       if (type === 'create' && rooms.size >= 200) return invoke(ack, fail('Server sedang penuh. Coba lagi nanti.'))
-      const room = type === 'create' ? newRoom() : codes.get(code)
+      const room = type === 'create' ? newRoom(gameId) : codes.get(code)
       if (!room) return invoke(ack, fail('Room tidak ditemukan atau sudah berakhir.'))
-      if (type === 'join' && (room.seats[2] || room.phase !== 'lobby')) return invoke(ack, fail('Room sudah penuh.'))
+      if (type === 'join' && (room.seats[2] || room.phase !== 'lobby' || room.switching)) return invoke(ack, fail('Room sudah penuh atau sedang berpindah game.'))
       attach(room, type === 'create' ? 1 : 2, ack)
       admissions.set(request, session!)
     }
@@ -162,6 +165,36 @@ export function createGameServer({ origins, now = Date.now, automatic = true }: 
       if (!member || payload.round !== member.room.match.round
         || (!independent && !phaseMatches(member.room, payload))) return invoke(ack, fail('Pilihan lobi sudah berubah.'))
       invoke(ack, member.room.configure(member.player, payload, now()))
+    })
+    socket.on('room:propose-game', (payload, ack) => {
+      if (!budget() || !payload || !validKey(payload.requestId)) return
+      const member = current(payload.id)
+      if (!member || !phaseMatches(member.room, payload) || !member.room.matchesGame(payload)) {
+        return invoke(ack, fail('Pilihan lobi sudah berubah.'))
+      }
+      const key = 'game:' + payload.requestId
+      const prior = replies.get(key)
+      if (prior) return invoke(ack, prior)
+      const result = member.room.proposeGame(member.player, payload.destination, now())
+      replies.set(key, result)
+      if (replies.size > 128) replies.delete(replies.keys().next().value!)
+      invoke(ack, result)
+    })
+    socket.on('room:respond-game', (payload, ack) => {
+      if (!budget() || !payload || !validKey(payload.proposalId) || !['accept', 'decline', 'cancel'].includes(payload.response)) return
+      const member = current(payload.id)
+      if (!member || !phaseMatches(member.room, payload) || !member.room.matchesGame(payload)) {
+        return invoke(ack, fail('Pilihan lobi sudah berubah.'))
+      }
+      invoke(ack, member.room.respondGame(member.player, payload.proposalId, payload.response, now()))
+    })
+    socket.on('room:game-loaded', (payload, ack) => {
+      if (!budget() || !payload || !validKey(payload.proposalId) || typeof payload.success !== 'boolean') return
+      const member = current(payload.id)
+      if (!member || !phaseMatches(member.room, payload) || !member.room.matchesGame(payload)) {
+        return invoke(ack, fail('Pilihan lobi sudah berubah.'))
+      }
+      invoke(ack, member.room.gameLoaded(member.player, payload.proposalId, payload.success, now()))
     })
     socket.on('match:pause', (payload, ack) => {
       if (!budget() || !payload || !validKey(payload.requestId)) return

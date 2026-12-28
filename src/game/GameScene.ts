@@ -19,6 +19,8 @@ import type { Controls, Dish } from '../sim/model'
 import { MENU } from '../sim/rules'
 import { LocalTouch } from './local-touch'
 import { CAMPAIGN, campaignActive, campaignBoss, campaignStars } from '../sim/voyage-campaign'
+import type { GameEntry } from '../platform/games'
+import { saveSound, soundEnabled } from '../platform/preferences'
 
 type Screen = 'ready' | 'countdown' | 'playing' | 'paused' | 'confirm' | 'results'
 
@@ -52,7 +54,7 @@ export class GameScene extends Phaser.Scene {
   private pendingEmotes: Partial<Record<PlayerId, number>> = {}
   private deciderDialog = -1
 
-  constructor() {
+  constructor(private readonly entry: GameEntry, private readonly openCatalog: () => void) {
     super('game')
   }
 
@@ -60,7 +62,8 @@ export class GameScene extends Phaser.Scene {
     const events = new AbortController()
     const { signal } = events
     this.keyboard = new Keyboard(code => this.press(code), () => this.hud.guide.open || this.editor.dialog.open
-      || element<HTMLDialogElement>('result-card').open || Boolean(this.online?.keyboardSuspended),
+      || element<HTMLDialogElement>('result-card').open || Boolean(document.querySelector('dialog[open]'))
+      || Boolean(this.online?.keyboardSuspended),
     () => this.online?.mode === 'online' ? this.online.voyageActive : Boolean(this.state.voyage))
     this.hud = new Hud({
       ready: player => this.toggleReady(player),
@@ -68,10 +71,13 @@ export class GameScene extends Phaser.Scene {
       openGuide: () => this.openGuide(),
       toggleSound: () => {
         this.effects.enabled = !this.effects.enabled
+        saveSound(this.effects.enabled)
         this.effects.unlock()
         this.hud.setSound(this.effects.enabled)
       },
     }, signal)
+    this.effects.enabled = soundEnabled()
+    this.hud.setSound(this.effects.enabled)
     this.presentation = new Presentation(this)
     this.localTouch = new LocalTouch(signal, player => this.toggleReady(player), player => {
       this.pendingEmotes[player] = this.setup.profiles[player].emote
@@ -82,7 +88,7 @@ export class GameScene extends Phaser.Scene {
       this.series = newSeries(this.series.bestTeam)
       if (practice) this.beginRound(1)
       else this.goHome()
-    }, signal)
+    }, signal, this.entry)
     this.emotes = new EmoteControls(signal, () => this.online.onlineEmotesActive
       || (this.online.mode === 'local' && this.screen === 'playing' && !this.hud.guide.open && !this.editor.dialog.open
         && this.state.expansion?.phase !== 'decider-countdown'), () => {
@@ -93,6 +99,7 @@ export class GameScene extends Phaser.Scene {
       } else this.pendingEmotes[this.practiceMap ? 1 : player] = index ?? this.setup.profiles[player].emote
     })
     document.getElementById('back-mode')!.addEventListener('click', () => this.online.home(), { signal })
+    element('open-catalog').addEventListener('click', this.openCatalog, { signal })
     element('local-rules').addEventListener('click', () => this.editor.open(this.setup, this.changeLocal), { signal })
     element<HTMLInputElement>('hide-emotes').addEventListener('change', event => {
       this.presentation.hideOpponentEmotes = (event.currentTarget as HTMLInputElement).checked
@@ -101,13 +108,36 @@ export class GameScene extends Phaser.Scene {
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) this.onBlur()
     }, { signal })
-    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+    const cleanup = () => {
+      if (signal.aborted) return
       events.abort()
       this.hud.guide.close()
       this.editor.dialog.close()
       this.keyboard.dispose()
       this.effects.dispose()
-    })
+      this.events.off(Phaser.Scenes.Events.SHUTDOWN, cleanup)
+      this.events.off(Phaser.Scenes.Events.DESTROY, cleanup)
+    }
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, cleanup)
+    this.events.once(Phaser.Scenes.Events.DESTROY, cleanup)
+  }
+
+  exitNotice() {
+    return this.online?.exitNotice ?? (this.online?.mode === 'local' && this.screen !== 'ready' && this.screen !== 'results'
+      ? 'Ronde saat ini akan berakhir. Hasil yang sudah tersimpan tetap bisa dibuka.' : undefined)
+  }
+
+  pauseForExit() {
+    if (this.online?.mode === 'local' && this.isRunning()) this.pause(false)
+    else this.online?.interrupt()
+  }
+
+  cancelExit() {
+    this.online?.refreshAvailability()
+  }
+
+  async leaveRoom() {
+    await this.online?.exitToCatalog()
   }
 
   update() {
@@ -324,6 +354,7 @@ export class GameScene extends Phaser.Scene {
       { label: 'Ulangi', run: () => this.beginRound(1) },
       { label: this.online.trainingInRoom ? 'Kembali ke Lobi' : 'Beranda', run: () => this.online.exitPractice() })
     else options.push({ label: 'Kembali ke awal', run: () => this.confirmExit() })
+    options.push({ label: 'Katalog', run: this.openCatalog })
     this.hud.showDialog('Dijeda', automatic ? 'Fokus terputus. Tekan Lanjut saat siap.' : 'Tekan Esc atau pilih Lanjut.', 'Ⅱ', options)
     this.render()
   }
@@ -383,6 +414,7 @@ export class GameScene extends Phaser.Scene {
       } else this.nextRound()
     }, () => this.online.home(), {
       series: this.series, profiles: this.setup.profiles,
+      catalog: this.openCatalog,
       card: () => openResultCard(this.state, this.setup.profiles, this.series),
       rules: () => { this.setup.challenge = null; this.series = newSeries(this.series.bestTeam); this.goHome(); this.editor.open(this.setup, this.changeLocal) },
       next: campaignActive(this.state) && campaignStars(this.state) > 0 && CAMPAIGN[next] ? () => {

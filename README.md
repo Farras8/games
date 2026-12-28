@@ -1,6 +1,12 @@
-# Dapur Kapal Oleng
+# Duo Arcade
 
-Game arcade versus untuk dua pemain. Selama 120 detik, dua koki berebut satu kompor, mencocokkan masakan dengan tiket, dan mencegat sajian bonus yang meluncur saat kapal oleng.
+Situs game arcade untuk dua pemain. Beranda Duo Arcade memuat katalog, panduan dan akses masuk room. Game dan aset arenanya dimuat ketika dipilih.
+
+## Game dan rancangan
+
+- **Dapur Kapal Oleng** tersedia di katalog. Selama 120 detik, dua koki berebut satu kompor, mencocokkan masakan dengan tiket, dan mencegat sajian bonus yang meluncur saat kapal oleng.
+- [PRD Duo Arcade](docs/platform/PRD.md) menjelaskan katalog, room lintas game, kontrol HP dan migrasi Dapur Kapal Oleng. Tombol Ganti game muncul setelah ada tujuan yang dirilis.
+- [PRD Smash Rush](docs/smash-rush/PRD.md) memuat rancangan badminton 1v1, termasuk aturan reli, latihan dan multiplayer.
 
 ## Main di browser
 
@@ -11,7 +17,7 @@ npm ci
 npm run dev
 ```
 
-Buka alamat lokal yang dicetak Vite dan pilih **Main Lokal**. Di laptop, dua koki berbagi satu keyboard. Di HP mendatar, masing-masing koki memakai joystick dan tombol di sisinya. Ketuk **Siap** di kedua sisi untuk mulai.
+Buka alamat lokal yang dicetak Vite, lalu pilih **Dapur Kapal Oleng → Mainkan → Main Lokal**. Di laptop, dua koki berbagi satu keyboard. Di HP mendatar, masing-masing koki memakai joystick dan tombol di sisinya. Ketuk **Siap** di kedua sisi untuk mulai.
 
 | Aksi | Koki 1 | Koki 2 |
 | --- | --- | --- |
@@ -68,7 +74,7 @@ Untuk HP pada Wi-Fi yang sama, jalankan Vite dengan `npm run dev -- --host 0.0.0
 3. Di Vercel, pilih preset Vite, build `npm run build` dan output `dist`. Atur `VITE_GAME_SERVER_URL` ke domain HTTPS Railway sebelum build.
 4. Buka URL Vercel di dua perangkat, buat room, klik link undangan dari perangkat kedua, lalu uji ronde dan rematch. Room disimpan di memori satu server. Restart atau redeploy server mengakhiri room aktif.
 
-Saat merilis Grand Voyage, deploy frontend dan server dari revisi yang sama. Keduanya memakai versi protokol room yang sama.
+Deploy frontend dan server dari revisi yang sama. Katalog Duo Arcade menggunakan protokol room versi 4. Undangan tetap memakai parameter `?room=`.
 
 ## Tes dan build
 

@@ -173,7 +173,8 @@ export class Hud {
 
   showResults(state: MatchState, rematch: () => void, home: () => void,
     online?: { player?: PlayerId, ready?: boolean, waiting?: boolean, closed?: boolean, outcome?: ReturnType<typeof result> | null,
-      series?: Series, profiles?: Record<PlayerId, Profile>, card?: () => void, rules?: () => void, next?: () => void, challenge?: string }) {
+      series?: Series, profiles?: Record<PlayerId, Profile>, card?: () => void, rules?: () => void, next?: () => void, challenge?: string,
+      catalog?: () => void, changeGame?: () => void, abandon?: MenuAction, matchLocked?: boolean }) {
     const { scores, winner, team, deciding, voyage } = online?.outcome ?? result(state)
     const exp = state.expansion
     const series = online?.series
@@ -231,11 +232,14 @@ export class Hud {
       + (series?.complete ? challengeResult : '')
       + (online?.ready ? ' · Menunggu persetujuan lawan' : online?.waiting ? ' · Lawan siap tanding ulang' : '')
     const again = series && !series.complete ? 'Ronde Berikutnya' : team || voyage ? 'Coba Lagi' : 'Tanding ulang'
-    const actions = online?.closed ? [] : [{ label: online?.ready ? 'Batal' : again, run: rematch }]
+    const actions = online?.closed || online?.matchLocked ? [] : [{ label: online?.ready ? 'Batal' : again, run: rematch }]
     if (online?.next && !online.closed) actions.unshift({ label: 'Level Berikutnya', run: online.next })
     if (online?.card && series?.complete) actions.push({ label: 'Lihat Kartu', run: online.card })
     if (online?.rules && series?.complete && !online.closed) actions.push({ label: 'Ubah Aturan', run: online.rules })
     actions.push({ label: 'Kembali ke awal', run: home })
+    if (online?.catalog) actions.push({ label: 'Katalog', run: online.catalog })
+    if (online?.changeGame) actions.push({ label: 'Ganti game', run: online.changeGame })
+    if (online?.abandon) actions.push(online.abandon)
     this.showDialog(title, description, '★', actions, state.party && !series?.partyOrder ? undefined : table)
   }
 

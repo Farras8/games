@@ -14,7 +14,11 @@ import { TouchControls, type TouchAction } from '../game/touch'
 import { isVoyage } from '../sim/voyage'
 import { CAMPAIGN, campaignActive, campaignBoss, campaignStars } from '../sim/voyage-campaign'
 import { ROOM_CODE, type Action, type Availability, type Direction, type RoomSnapshot } from '../shared/protocol'
-import { OnlineClient, storedSession } from './client'
+import type { OnlineClient } from './client'
+import { roomClient } from '../platform/connection'
+import type { GameEntry } from '../platform/games'
+import { RoomSwitch } from '../platform/room-switch'
+import { DAPUR } from '../shared/game-catalog'
 
 const ZERO: Direction = { horizontal: 0, vertical: 0 }
 const find = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -26,7 +30,7 @@ const opposite = (player: PlayerId) => player === 1 ? 2 : 1
 
 export class OnlineGame {
   mode: 'home' | 'entry' | 'online' | 'local' = 'home'
-  private readonly client: OnlineClient
+  private readonly client = roomClient
   private readonly touch: TouchControls
   private readonly app = document.querySelector<HTMLElement>('.app')!
   private readonly layout = document.querySelector<HTMLElement>('.layout')!
@@ -61,11 +65,14 @@ export class OnlineGame {
   private practicePlaying = false
   private practiceThrow?: Direction
   private profileRoom = ''
+  private releasing = false
+  private readonly switcher: RoomSwitch
 
   constructor(private readonly hud: Hud, private readonly keyboard: Keyboard, private readonly presentation: Presentation,
     private readonly sound: SoundEffects, private readonly editor: LobbyEditor,
-    private readonly startLocal: (practice?: MapId) => void, signal: AbortSignal) {
-    this.client = new OnlineClient({
+    private readonly startLocal: (practice?: MapId) => void, signal: AbortSignal, private readonly entry: GameEntry) {
+    this.switcher = new RoomSwitch(this.client, signal)
+    this.client.subscribe({
       changed: () => this.changed(),
       events: batch => {
         this.presentation.receive(batch.events, batch.tick)
@@ -78,7 +85,7 @@ export class OnlineGame {
           this.presentation.receive([{ kind: 'rejected', player: this.seat, message: response.reply.message }], response.tick)
         } else if (this.pending.size === 0) this.feedback('', 0)
       },
-    })
+    }, signal)
     this.touch = new TouchControls(signal, () => this.isPlaying() || this.practicePlaying,
       () => { if (!this.practice) this.touchChanged() },
       kind => { if (this.practice) this.practicePress = kind; else this.action(kind) }, find('touch-controls'),
@@ -92,12 +99,18 @@ export class OnlineGame {
       const snap = this.client.snapshot
       if (snap?.phase === 'lobby') this.editor.open(snap, change => this.changeLobby(change), this.seat)
     })
-    click('entry-back', () => this.home())
+    click('entry-back', () => {
+      if (this.client.session || this.client.busy) this.confirmLeave()
+      else this.home()
+    })
     click('entry-local', () => this.local())
     click('create-room', () => this.enter('create'))
     click('retry-entry', () => this.lastEntry())
     click('room-ready', () => this.vote())
-    click('leave-lobby', () => void this.leave(true))
+    click('room-switch', () => {
+      if (this.client.snapshot) this.switcher.choose(this.client.snapshot)
+    })
+    click('leave-lobby', () => this.confirmLeave())
     click('copy-room', () => void this.share(false))
     click('share-room', () => void this.share(true))
     click('show-room-qr', () => void this.qr())
@@ -137,18 +150,19 @@ export class OnlineGame {
     window.addEventListener('pagehide', () => this.interrupt(), { signal })
     signal.addEventListener('abort', () => {
       clearTimeout(this.layoutTimer)
-      this.client.dispose()
       this.leaveDialog.close()
     }, { once: true })
     this.home()
-    const raw = new URLSearchParams(location.search).get('room')
-    const saved = storedSession()
-    if (raw !== null || saved) {
-      this.codeInput.value = raw?.trim().toUpperCase() ?? saved!.code
+    if (entry.carryRoom && this.client.snapshot) this.showEntry()
+    else if (entry.join || entry.resume) {
+      this.codeInput.value = entry.code ?? entry.resume?.code ?? ''
       this.showEntry()
-      if (saved && (raw === null || this.codeInput.value === saved.code)) {
-        this.lastEntry = () => void this.client.restore(saved)
+      if (entry.resume) {
+        this.lastEntry = () => void this.client.restore(entry.resume)
         this.lastEntry()
+      } else {
+        this.codeInput.focus()
+        if (entry.replace) void this.releasePrevious(entry.replace)
       }
     }
   }
@@ -158,9 +172,20 @@ export class OnlineGame {
       || (this.mode === 'online' && this.client.snapshot?.phase === 'lobby')
   }
 
+  private async releasePrevious(previous: NonNullable<GameEntry['replace']>) {
+    this.releasing = true
+    this.showJoin()
+    await this.client.restore(previous, true)
+    if (!this.releasing) return
+    await this.client.leave()
+    if (!this.releasing) return
+    this.releasing = false
+    this.showEntry()
+  }
+
   private local() {
     this.practice = this.trainingRoom = false
-    void this.client.leave()
+    if (this.client.session || this.client.busy) void this.client.leave()
     this.mode = 'local'
     this.panel.hidden = true
     this.layout.hidden = false
@@ -184,7 +209,7 @@ export class OnlineGame {
     find('local-rules').hidden = true
     this.hud.setOnline()
     this.hud.guidebook.setSettings()
-    this.sections('Pilih cara bermain', 'Adu cepat masak selama dua menit.', 'mode-home')
+    this.sections('Pilih cara bermain', 'Masak berdua di satu perangkat, main lewat room, atau latihan sendiri.', 'mode-home')
   }
 
   private showEntry() {
@@ -342,6 +367,7 @@ export class OnlineGame {
 
   private viewportAvailability(): Availability {
     if (document.hidden) return 'hidden'
+    if (find<HTMLDialogElement>('route-dialog')?.open) return 'hidden'
     if (this.hud.guide.open) return 'guide'
     if (!this.usesTouch) return 'ready'
     if (innerWidth < innerHeight) return 'rotate'
@@ -355,6 +381,8 @@ export class OnlineGame {
     if (availability !== 'ready') this.cleanInput()
     this.client.setAvailability(availability)
   }
+
+  refreshAvailability() { this.availability() }
 
   interrupt() {
     if (this.mode !== 'online') return
@@ -380,7 +408,8 @@ export class OnlineGame {
 
   private canVote() {
     const seats = this.client.snapshot?.seats
-    return this.client.connected && !this.client.busy && !this.client.closed && !this.leaving
+    return this.client.connected && !this.client.busy && !this.client.closed && !this.leaving && !this.client.snapshot?.gameProposal
+      && !this.client.snapshot?.abandonVotes[1] && !this.client.snapshot?.abandonVotes[2]
       && this.viewportAvailability() === 'ready'
       && Boolean(seats?.[1]?.connected && seats[2]?.connected && seats[this.seat]?.available === 'ready')
   }
@@ -392,11 +421,22 @@ export class OnlineGame {
   }
 
   private changed() {
+    if (this.releasing) return
+    const snap = this.client.snapshot
+    if (this.client.session && snap?.gameId && snap.gameId !== DAPUR) {
+      this.cleanInput(false)
+      this.entry.changeGame?.(snap.gameId)
+      return
+    }
+    if (this.trainingRoom && snap?.gameProposal?.stage === 'load') {
+      this.exitPractice()
+      return
+    }
+    if (snap) this.switcher.update(snap)
     if (this.mode === 'local' || this.mode === 'home') {
       if (this.practice) this.trainingNotice()
       return
     }
-    const snap = this.client.snapshot
     if (this.client.session) this.seat = this.client.session.player
     if (this.client.session && snap) this.mode = 'online'
     if (this.client.closed && snap?.phase !== 'results') this.mode = 'entry'
@@ -456,8 +496,9 @@ export class OnlineGame {
     this.hud.guidebook.setSettings()
     this.sections(this.codeInput.value ? 'Gabung ke dapur' : 'Main Online',
       'Buat room untuk dua koki atau masukkan kode undangan.', 'online-entry')
-    find<HTMLButtonElement>('create-room').disabled = this.client.busy || Boolean(this.client.session)
-    find<HTMLButtonElement>('join-submit').disabled = this.client.busy || Boolean(this.client.session)
+    find<HTMLButtonElement>('create-room').disabled = this.releasing || this.client.busy || Boolean(this.client.session)
+    find<HTMLButtonElement>('join-submit').disabled = this.releasing || this.client.busy || Boolean(this.client.session)
+    find<HTMLButtonElement>('entry-local').disabled = this.releasing || this.client.busy
     find('retry-entry').hidden = !this.client.notice || this.client.busy
     if (this.client.closed) setText(find('code-error'), '')
     else if (this.joiningByCode && !this.client.busy && this.client.notice.startsWith('Room')) {
@@ -472,6 +513,7 @@ export class OnlineGame {
       + (snap.settings.bestOf === 3 ? ' · Best of 3' : '') + ' · Siap untuk mulai.', 'room-lobby')
     setText(find('room-code'), snap.code)
     const url = new URL(location.href)
+    url.searchParams.delete('game')
     url.searchParams.set('room', snap.code)
     const link = find<HTMLInputElement>('room-link')
     if (link.value !== url.href) {
@@ -490,6 +532,7 @@ export class OnlineGame {
         : seat.available === 'practice' ? 'Sedang latihan' : seat.vote ? 'Siap' : seat.available === 'rotate' ? 'Putar HP' : 'Belum siap')
     }
     find('room-practice').hidden = Boolean(snap.seats[opposite(this.seat)])
+    find('room-switch').hidden = !this.switcher.available(snap.gameId)
     if (this.editor.dialog.open) this.editor.render(snap, change => this.changeLobby(change), this.seat)
     if (this.profileRoom !== snap.id) {
       this.profileRoom = snap.id
@@ -511,11 +554,17 @@ export class OnlineGame {
   private renderDialog(snap: RoomSnapshot) {
     const own = snap.seats[this.seat]
     const other = snap.seats[opposite(this.seat)]
+    const abandonPending = snap.abandonVotes[1] || snap.abandonVotes[2]
+    const abandon = this.switcher.available(snap.gameId) && own?.connected && other?.connected ? {
+      label: snap.abandonVotes[this.seat] ? 'Batal akhiri pertandingan'
+        : abandonPending ? 'Setuju akhiri pertandingan' : 'Akhiri pertandingan',
+      run: () => void this.client.configure({ kind: 'abandon-match' }),
+    } : undefined
     const exp = snap.match.expansion
     const deciderCountdown = exp?.phase === 'decider-countdown' ? Math.ceil((exp.phaseUntil - snap.match.tick) / HZ) : 0
     const signature = [snap.id, snap.phaseEpoch, snap.phase, snap.countdown, deciderCountdown, own?.vote, other?.vote, own?.available,
       other?.available, own?.connected, other?.connected, this.client.connected, this.client.busy,
-      this.client.closed, this.client.notice, this.hint(), this.leaving].join('|')
+      this.client.closed, this.client.notice, this.hint(), this.leaving, snap.abandonVotes[1], snap.abandonVotes[2]].join('|')
     if (this.lastDialog === signature) return
     this.lastDialog = signature
     this.hud.pause.disabled = true
@@ -524,10 +573,14 @@ export class OnlineGame {
         { label: 'Coba Lagi', run: () => void this.client.restore() }, { label: 'Keluar', run: () => this.confirmLeave() },
       ])
     } else if (snap.phase === 'results') {
-      this.hud.showResults(snap.match, () => this.vote(), () => void this.leave(true), {
+      this.hud.showResults(snap.match, () => this.vote(), () => this.confirmLeave(), {
         player: this.seat, ready: Boolean(own?.vote), waiting: Boolean(other?.vote),
         closed: this.client.closed || !other?.connected, outcome: snap.outcome, profiles: snap.profiles,
         series: snap.series, challenge: challengeText(snap.settings, snap.challenge),
+        catalog: () => find('open-catalog').click(),
+        changeGame: snap.series.complete && this.client.connected && this.switcher.available(snap.gameId)
+          ? () => this.switcher.choose(snap) : undefined,
+        abandon: !snap.series.complete ? abandon : undefined, matchLocked: abandonPending,
         card: () => openResultCard(snap.match, snap.profiles, snap.series),
         rules: () => this.client.configure({ kind: 'rules' }),
         next: this.seat === 1 && snap.outcome?.voyage?.stars && CAMPAIGN[(snap.settings.level ?? 0) + 1]
@@ -550,7 +603,9 @@ export class OnlineGame {
         : own?.vote ? 'Menunggu persetujuan lawan.' : this.client.notice || cause || 'Kedua koki harus setuju untuk lanjut.')
       const actions = this.canVote() ? [{ label: own?.vote ? 'Batal' : 'Lanjut', run: () => this.vote() }] : []
       actions.push({ label: 'Panduan', run: () => this.openGuide() },
-        { label: 'Suara', run: () => this.hud.sound.click() }, { label: 'Keluar', run: () => this.confirmLeave() })
+        { label: 'Suara', run: () => this.hud.sound.click() }, { label: 'Katalog', run: () => find('open-catalog').click() },
+        { label: 'Keluar', run: () => this.confirmLeave() })
+      if (abandon) actions.push(abandon)
       if (exp?.deciding) actions.push({ label: snap.endVotes[this.seat] ? 'Batal akhiri seri' : 'Akhiri sebagai Seri',
         run: () => this.client.configure({ kind: 'end-series' }) })
       this.hud.showDialog(waiting ? 'Koneksi terputus' : 'Dijeda', description, 'Ⅱ', actions)
@@ -738,6 +793,20 @@ export class OnlineGame {
   private confirmLeave() {
     this.leaveDialog.returnValue = 'cancel'
     if (!this.leaveDialog.open) this.leaveDialog.showModal()
+  }
+
+  get exitNotice() {
+    if (this.client.session) return this.seat === 1
+      ? 'Room akan ditutup. Temanmu akan melihat pemberitahuan.'
+      : 'Kamu akan meninggalkan kursimu. Jika ronde sudah dimulai, sesi berakhir.'
+    if (this.client.busy) return 'Percobaan masuk room akan dibatalkan.'
+    return undefined
+  }
+
+  async exitToCatalog() {
+    this.releasing = false
+    if (this.client.session || this.client.busy) await this.leave(false)
+    this.client.dispose()
   }
 
   private async leave(toHome: boolean) {
