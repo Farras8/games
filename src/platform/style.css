@@ -36,18 +36,10 @@ body { margin: 0; background: #111a18; }
   font-size: 22px;
 }
 .wordmark-icon {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4px;
-  padding: 8px;
+  display: block;
   width: 34px;
   height: 34px;
-  border-radius: 9px;
-  background: var(--lime);
-  box-shadow: inset 0 -3px #aab95f;
 }
-.wordmark-icon i { border-radius: 4px; background: #233120; }
-.wordmark-icon i:last-child { margin-block: 6px 0; opacity: .65; }
 .arcade-nav, .catalog-actions, .game-card-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .arcade :is(button, a), .arcade-dialog button { -webkit-tap-highlight-color: transparent; }
 .arcade :is(button, a):focus-visible, .arcade-dialog :is(button, input):focus-visible {
@@ -150,7 +142,7 @@ body { margin: 0; background: #111a18; }
   .arcade-header, .catalog { width: calc(100% - 28px); }
   .arcade-header { min-height: 60px; gap: 4px; }
   .wordmark { font-size: 17px; gap: 5px; }
-  .wordmark-icon { width: 26px; height: 26px; padding: 6px; }
+  .wordmark-icon { width: 26px; height: 26px; }
   .arcade-nav { gap: 0; justify-content: end; }
   .arcade-nav button { min-width: 44px; padding-inline: 5px; font-size: 12px; }
   .catalog { padding-block: 26px 32px; }
