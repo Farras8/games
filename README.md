@@ -6,7 +6,7 @@ Situs game arcade untuk dua pemain. Beranda Duo Arcade memuat katalog, panduan d
 
 - **Dapur Kapal Oleng** tersedia di katalog. Selama 120 detik, dua koki berebut satu kompor, mencocokkan masakan dengan tiket, dan mencegat sajian bonus yang meluncur saat kapal oleng.
 - [PRD Duo Arcade](docs/platform/PRD.md) menjelaskan katalog, room lintas game, kontrol HP dan migrasi Dapur Kapal Oleng. Tombol Ganti game muncul setelah ada tujuan yang dirilis.
-- [PRD Smash Rush](docs/smash-rush/PRD.md) memuat rancangan badminton 1v1, termasuk aturan reli, latihan dan multiplayer.
+- **Smash Rush** tersedia di katalog. Pilih Classic, Best of 3 atau Satu Poin, lalu main lokal, online, atau latihan dengan bot. [Aturan dan rancangan Smash Rush](docs/smash-rush/PRD.md)
 
 ## Main di browser
 
@@ -74,7 +74,7 @@ Untuk HP pada Wi-Fi yang sama, jalankan Vite dengan `npm run dev -- --host 0.0.0
 3. Di Vercel, pilih preset Vite, build `npm run build` dan output `dist`. Atur `VITE_GAME_SERVER_URL` ke domain HTTPS Railway sebelum build.
 4. Buka URL Vercel di dua perangkat, buat room, klik link undangan dari perangkat kedua, lalu uji ronde dan rematch. Room disimpan di memori satu server. Restart atau redeploy server mengakhiri room aktif.
 
-Deploy frontend dan server dari revisi yang sama. Katalog Duo Arcade menggunakan protokol room versi 4. Undangan tetap memakai parameter `?room=`.
+Deploy frontend dan server dari revisi yang sama. Smash Rush menggunakan protokol room versi 5. Undangan tetap memakai parameter `?room=`.
 
 ## Tes dan build
 

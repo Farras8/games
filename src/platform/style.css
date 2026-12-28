@@ -92,6 +92,7 @@ body { margin: 0; background: #111a18; }
 }
 .game-cover { position: absolute; z-index: -2; inset: 0; background-size: cover; background-position: center; }
 .kitchen-cover { background-image: url('./dapur-cover.webp'); background-position: center 48%; }
+.smash-cover { background-image: url('../games/smash-rush/cover.webp'); background-position: center; }
 .game-card::before {
   content: "";
   position: absolute;

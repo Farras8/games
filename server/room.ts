@@ -1,15 +1,16 @@
 import { randomBytes, randomInt, randomUUID } from 'node:crypto'
 import type { Socket } from 'socket.io'
-import { cleanProfile, defaultProfile, SOCIAL_CHALLENGES, TEAM_CHALLENGES, type Challenge, type Settings } from '../src/sim/catalog'
+import { cleanProfile, defaultProfile, SOCIAL_CHALLENGES, TEAM_CHALLENGES, type Challenge, type Profile, type Settings } from '../src/sim/catalog'
 import { newSeries, recordRound, settingsForRound } from '../src/sim/series'
 import { resetMotion } from '../src/sim/hazards'
 import type { ActionHint } from '../src/sim/interaction'
 import type { FrameInput, PlayerId } from '../src/sim/model'
 import { COUNTDOWN_TICKS, HZ, PLAYERS } from '../src/sim/rules'
 import { CAMPAIGN, campaignActive, campaignBoss, campaignStars } from '../src/sim/voyage-campaign'
-import { DAPUR, releasedGames, type GameId } from '../src/shared/game-catalog'
+import { DAPUR, SMASH, releasedGames, type GameId } from '../src/shared/game-catalog'
 import { GameSelection } from './game-selection'
 import { serverGames } from './games'
+import { clearSmashInput, continueSmash, createSmash, opponents, stepSmash, type SmashInput, type SmashState } from '../src/games/smash-rush/sim'
 import {
   MOVE_LEASE_MS, RECOVERY_MS,
   type Action, type ActionResult, type Availability, type ClientEvents, type Direction,
@@ -43,6 +44,7 @@ export class Room {
   readonly seats: Record<PlayerId, Seat | null> = { 1: null, 2: null }
   match
   settings: Settings
+  smash?: SmashState
   profiles = { 1: defaultProfile(1), 2: defaultProfile(2) }
   challenge: Challenge | null = null
   series = newSeries()
@@ -55,6 +57,7 @@ export class Room {
   private pause: RoomSnapshot['pause'] = null
   private activity: number
   private abandonVotes: Record<PlayerId, boolean> = { 1: false, 2: false }
+  private readonly gameProfiles: Partial<Record<GameId, Record<PlayerId, Profile>>> = {}
   private readonly selection: GameSelection<GameId>
 
   constructor(readonly code: string, now: number, private readonly remove: (room: Room) => void, gameId: GameId = DAPUR) {
@@ -62,9 +65,13 @@ export class Room {
     this.selection = new GameSelection(gameId, id => releasedGames.includes(id))
     this.match = this.game.create(1)
     this.settings = this.game.defaults()
+    if (gameId === SMASH) this.smash = createSmash('classic', randomInt(1, 3) as PlayerId)
   }
 
-  private get game() { return serverGames[this.selection.gameId] }
+  private get game() { return serverGames[DAPUR] }
+  private get seriesComplete() {
+    return this.smash ? this.smash.phase === 'finished' : this.series.complete
+  }
 
   get gameScope(): GameScope {
     return { gameId: this.selection.gameId, gameEpoch: this.selection.gameEpoch }
@@ -77,7 +84,7 @@ export class Room {
   get switching() { return this.selection.proposal !== null }
 
   proposeGame(player: PlayerId, destination: GameId, now: number): Reply {
-    if (this.phase !== 'lobby' && (this.phase !== 'results' || !this.series.complete)) {
+    if (this.phase !== 'lobby' && (this.phase !== 'results' || !this.seriesComplete)) {
       return { ok: false, message: 'Selesaikan ronde atau seri sebelum ganti game.' }
     }
     if ((this.seats[2] && !this.seats[2].socket) || !this.seats[1]?.socket) {
@@ -96,12 +103,20 @@ export class Room {
 
   gameLoaded(player: PlayerId, id: string, success: boolean, now: number): Reply {
     const epoch = this.selection.gameEpoch
+    const previousGame = this.selection.gameId
     const reply = this.selection.loaded(player, id, success, Boolean(this.seats[2]), now)
     if (!reply.ok) return reply
     if (this.selection.gameEpoch !== epoch) {
+      this.gameProfiles[previousGame] = this.profiles
+      const previousProfiles = this.gameProfiles[this.selection.gameId]
+      this.profiles = {
+        1: { ...(previousProfiles?.[1] ?? defaultProfile(1)), name: this.profiles[1].name },
+        2: { ...(previousProfiles?.[2] ?? defaultProfile(2)), name: this.profiles[2].name },
+      }
       this.settings = this.game.defaults()
       this.series = newSeries()
       this.challenge = null
+      this.smash = this.selection.gameId === SMASH ? createSmash('classic', randomInt(1, 3) as PlayerId) : undefined
       this.newRound(this.match.round + 1)
       this.generation += 1
       this.transition('lobby', now)
@@ -151,7 +166,8 @@ export class Room {
         2: this.seats[2]?.movement ?? { ...NEUTRAL, sequence: 0 },
       },
       match: this.match,
-      outcome: this.phase === 'results' ? this.game.result(this.match) : null,
+      outcome: this.phase === 'results' && !this.smash ? this.game.result(this.match) : null,
+      smash: this.smash,
       settings: this.settings, profiles: this.profiles, challenge: this.challenge, series: this.series, endVotes: this.endVotes,
     }
     for (const player of PLAYERS) {
@@ -169,6 +185,7 @@ export class Room {
     this.abandonVotes = { 1: false, 2: false }
     this.activity = now
     resetMotion(this.match)
+    if (this.smash) clearSmashInput(this.smash)
     for (const seat of Object.values(this.seats)) {
       if (!seat) continue
       seat.vote = false
@@ -194,14 +211,22 @@ export class Room {
   configure(player: PlayerId, change: LobbyChange, now: number): Reply {
     if (this.switching) return { ok: false, message: 'Tunggu keputusan ganti game.' }
     const rejected = { ok: false as const, message: 'Pilihan tidak tersedia pada tahap ini.' }
-    if (change.kind === 'abandon-match') {
-      if (this.phase !== 'paused' && (this.phase !== 'results' || this.series.complete)) return rejected
+    if (this.smash && !['smash-format', 'profile', 'abandon-match'].includes(change.kind)) return rejected
+    if (change.kind === 'smash-format') {
+      if (!this.smash || this.phase !== 'lobby' || player !== 1 || !['classic', 'series', 'point'].includes(change.format)) return rejected
+      if (this.smash.format !== change.format) {
+        this.smash = createSmash(change.format, this.smash.firstServer)
+        this.transition('lobby', now)
+      }
+    } else if (change.kind === 'abandon-match') {
+      if (this.phase !== 'paused' && (this.phase !== 'results' || this.seriesComplete)) return rejected
       if (!PLAYERS.every(id => this.seats[id]?.socket)) return rejected
       this.abandonVotes[player] = !this.abandonVotes[player]
       for (const seat of Object.values(this.seats)) if (seat) seat.vote = false
       if (PLAYERS.every(id => this.abandonVotes[id])) {
         this.series = newSeries(this.series.bestTeam)
         this.challenge = null
+        if (this.smash) this.smash = createSmash(this.smash.format, this.smash.firstServer)
         this.newRound(this.match.round + 1)
         this.generation += 1
         this.transition('lobby', now)
@@ -284,7 +309,13 @@ export class Room {
     if (seat.vote !== value) this.activity = now
     seat.vote = value
     if (PLAYERS.every(id => this.seats[id]?.vote && this.seats[id]?.available === 'ready')) {
-      if (phase === 'results') {
+      if (this.smash) {
+        if (phase === 'results') {
+          this.newRound(this.match.round + 1)
+          if (this.smash.phase === 'between') continueSmash(this.smash)
+          else this.smash = createSmash(this.smash.format, opponents(this.smash.firstServer))
+        }
+      } else if (phase === 'results') {
         if (this.series.complete) {
           this.series = newSeries(this.series.bestTeam)
           this.challenge = null
@@ -342,6 +373,7 @@ export class Room {
       seat.socket?.emit('room:closed', { id: this.id, message: 'Kamu keluar dari room.' })
       this.seats[2] = null
       this.profiles[2] = defaultProfile(2)
+      for (const profiles of Object.values(this.gameProfiles)) profiles[2] = defaultProfile(2)
       this.challenge = null
       if (this.seats[1]) this.seats[1].vote = false
       this.activity = now
@@ -369,6 +401,7 @@ export class Room {
 
   action(player: PlayerId, payload: Action) {
     if (!this.matchesGame(payload)) return
+    if (this.smash ? payload.kind !== 'racket' || payload.rally !== this.smash.rally : payload.kind === 'racket') return
     const seat = this.seats[player]!
     const saved = seat.actions.get(payload.actionId)
     if (saved && saved.generation === payload.generation && saved.round === payload.round) {
@@ -387,7 +420,8 @@ export class Room {
 
   private confirm(seat: Seat, payload: Action, reply: Reply, remember = true) {
     const response = {
-      id: this.id, ...this.gameScope, round: this.match.round, generation: this.generation, tick: this.match.tick, actionId: payload.actionId, reply,
+      id: this.id, ...this.gameScope, round: this.match.round, generation: this.generation,
+      tick: this.smash?.tick ?? this.match.tick, actionId: payload.actionId, reply,
     }
     if (remember) seat.actions.set(payload.actionId, response)
     seat.socket?.emit('action:result', response)
@@ -423,6 +457,10 @@ export class Room {
         this.generation += 1
         this.broadcast(now)
       } else if (this.countdown % HZ === 0) this.broadcast(now)
+      return
+    }
+    if (this.smash) {
+      this.tickSmash(this.smash, now)
       return
     }
 
@@ -492,5 +530,27 @@ export class Room {
       }
       this.broadcast(now)
     } else if (worldEvents.length || (this.match.tick % 3 === 0 && !this.match.voyage?.campaign?.transition)) this.broadcast(now, true)
+  }
+
+  private tickSmash(state: SmashState, now: number) {
+    const priority = ['smash', 'drop', 'lob', 'hit', 'dive', 'jump']
+    const input = (id: PlayerId): SmashInput => {
+      const seat = this.seats[id]!
+      const actions = seat.queue.splice(0)
+      const direction = now - seat.movedAt < MOVE_LEASE_MS ? seat.movement.horizontal : 0
+      const ordered = actions.sort((a, b) => priority.indexOf(a.technique!) - priority.indexOf(b.technique!))
+      const jump = ordered.some(action => action.technique === 'jump')
+      const technique = ordered.find(action => action.technique !== 'jump')?.technique
+      for (const action of actions) this.confirm(seat, action, { ok: true })
+      return { direction, jump, technique }
+    }
+    const previous = state.phase
+    stepSmash(state, { 1: input(1), 2: input(2) })
+    if (state.phase === 'between' || state.phase === 'finished') {
+      this.transition('results', now)
+      this.broadcast(now)
+    } else if (previous !== state.phase) {
+      this.broadcast(now)
+    } else if (state.tick % 3 === 0) this.broadcast(now, true)
   }
 }

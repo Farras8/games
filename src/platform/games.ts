@@ -1,6 +1,6 @@
 import type { Session } from '../shared/protocol'
 import type { GameId } from '../shared/game-catalog'
-import { DAPUR, releasedGames } from '../shared/game-catalog'
+import { DAPUR, SMASH, releasedGames } from '../shared/game-catalog'
 
 export type GameEntry = {
   code?: string
@@ -45,6 +45,16 @@ const registry: Record<GameId, Game> = {
     coverClass: 'kitchen-cover',
     prepare: () => import('../games/dapur-kapal-oleng'),
     guide: () => import('../games/dapur-kapal-oleng/guide'),
+  },
+  [SMASH]: {
+    id: SMASH,
+    title: 'Smash Rush',
+    categories: 'Sports · Versus',
+    description: 'Adu refleks di lapangan. Pancing lawan maju, lalu kirim kok ke garis belakang.',
+    modes: ['Main Lokal', 'Main Online', 'Latihan'],
+    coverClass: 'smash-cover',
+    prepare: () => import('../games/smash-rush'),
+    guide: () => import('../games/smash-rush/guide'),
   },
 }
 

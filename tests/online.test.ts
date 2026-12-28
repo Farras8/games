@@ -9,6 +9,7 @@ import {
 import { joystickDirection } from '../src/game/touch'
 import { COUNTDOWN_TICKS, ROUND_TICKS, STEP_MS } from '../src/sim/rules'
 import { DEFAULT_SETTINGS, MAPS, type MapId, type Mode } from '../src/sim/catalog'
+import { DAPUR, SMASH } from '../src/shared/game-catalog'
 
 type Client = Socket<ServerEvents, ClientEvents>
 const entry = () => ({ requestId: randomUUID(), version: PROTOCOL })
@@ -148,6 +149,81 @@ describe('online room', () => {
     })
     expect(result).toMatchObject({ ok: false, message: 'Game tujuan belum tersedia.' })
     expect(room.switching).toBe(false)
+  })
+
+  it('switches the same room to Smash Rush, plays Satu Poin, then switches back to Dapur', async () => {
+    const { one, two, first, second, room } = await lobby()
+    const scope = (socket: Client) => {
+      const snap = clients.get(socket)!
+      return { id: snap.id, round: snap.round, phaseEpoch: snap.phaseEpoch, gameId: snap.gameId, gameEpoch: snap.gameEpoch }
+    }
+    const change = async (destination: typeof SMASH | typeof DAPUR) => {
+      expect((await one.emitWithAck('room:propose-game', { ...scope(one), destination, requestId: randomUUID() })).ok).toBe(true)
+      await waitFor(() => clients.get(two)?.gameProposal?.destination === destination)
+      const proposalId = clients.get(two)!.gameProposal!.id
+      expect((await two.emitWithAck('room:respond-game', { ...scope(two), proposalId, response: 'accept' })).ok).toBe(true)
+      await waitFor(() => clients.get(one)?.gameProposal?.stage === 'load')
+      expect((await one.emitWithAck('room:game-loaded', { ...scope(one), proposalId, success: true })).ok).toBe(true)
+      expect((await two.emitWithAck('room:game-loaded', { ...scope(two), proposalId, success: true })).ok).toBe(true)
+      await waitFor(() => clients.get(one)?.gameId === destination && clients.get(two)?.gameId === destination)
+    }
+    await change(SMASH)
+    expect((await one.emitWithAck('room:configure', { ...scope(one), kind: 'smash-format', format: 'point' })).ok).toBe(true)
+    await waitFor(() => clients.get(two)?.smash?.format === 'point')
+    await vote(one, 'room:ready')
+    await vote(two, 'room:ready')
+    step(COUNTDOWN_TICKS)
+    await waitFor(() => clients.get(two)?.phase === 'playing' && clients.get(one)?.phase === 'playing')
+    const expected = room.smash!.server
+    const server = expected === 1 ? one : two
+    const snap = clients.get(server)!
+    server.emit('input:action', { ...scope(server), generation: snap.generation, kind: 'racket',
+      rally: snap.smash!.rally - 1, technique: 'lob', actionId: randomUUID() })
+    await flush()
+    step(1)
+    expect(room.smash?.phase).toBe('serve')
+    server.emit('input:action', { ...scope(server), generation: snap.generation, kind: 'racket',
+      rally: snap.smash!.rally, technique: 'hit', actionId: randomUUID() })
+    await waitFor(() => room.seats[expected]?.queue.length === 1)
+    step(185)
+    await waitFor(() => clients.get(one)?.phase === 'results' && clients.get(two)?.smash?.winner === expected)
+    await change(DAPUR)
+    expect(clients.get(two)?.gameEpoch).toBe(2)
+    expect(clients.get(two)?.smash).toBeUndefined()
+    expect(clients.get(two)?.code).toBe(first.code)
+    expect(room.seats[2]?.token).toBe(second.token)
+  })
+
+  it('restores a Smash Rush seat mid-rally without advancing the shuttle while paused', async () => {
+    const one = await connect()
+    const two = await connect()
+    const first = getSession(await one.emitWithAck('room:create', { ...entry(), gameId: SMASH }))
+    const second = getSession(await two.emitWithAck('room:join', { ...entry(), code: first.code }))
+    const room = game.rooms.get(first.id)!
+    one.emit('room:availability', { id: first.id, available: 'ready' })
+    two.emit('room:availability', { id: first.id, available: 'ready' })
+    await waitFor(() => clients.get(two)?.seats[1]?.available === 'ready' && clients.get(two)?.seats[2]?.available === 'ready')
+    await vote(one, 'room:ready')
+    await vote(two, 'room:ready')
+    step(COUNTDOWN_TICKS + 309)
+    expect(room.smash?.phase).toBe('rally')
+    two.disconnect()
+    await waitFor(() => clients.get(one)?.phase === 'paused')
+    const position = { ...room.smash!.shuttle }
+    step(60)
+    expect(room.smash!.shuttle).toEqual(position)
+    const rejoined = await connect()
+    const resumed = getSession(await rejoined.emitWithAck('room:resume', { ...entry(), id: second.id, token: second.token }))
+    expect(resumed).toEqual(second)
+    await waitFor(() => clients.get(rejoined)?.phase === 'paused')
+    expect(clients.get(rejoined)?.smash?.shuttle).toEqual(position)
+    rejoined.emit('room:availability', { id: second.id, available: 'ready' })
+    await waitFor(() => clients.get(one)?.seats[2]?.available === 'ready')
+    await vote(one, 'match:continue')
+    await vote(rejoined, 'match:continue')
+    step(COUNTDOWN_TICKS + 1)
+    expect(room.smash!.shuttle).not.toEqual(position)
+    expect(room.smash!.score).toEqual({ 1: 0, 2: 0 })
   })
 
   it('uses the socket seat and movement lease, ignoring old input generations', async () => {

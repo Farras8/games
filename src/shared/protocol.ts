@@ -3,11 +3,12 @@ import type { result } from '../sim/match'
 import type { Controls, MatchEvent, MatchState, PlayerId } from '../sim/model'
 import type { Challenge, Profile, Settings } from '../sim/catalog'
 import type { Series } from '../sim/series'
+import type { SmashFormat, SmashState, Technique } from '../games/smash-rush/sim'
 
 import type { GameId } from './game-catalog'
 export { ROOM_ALPHABET, ROOM_CODE } from './game-catalog'
 
-export const PROTOCOL = 4
+export const PROTOCOL = 5
 export const RECOVERY_MS = 30_000
 export const MOVE_LEASE_MS = 300
 
@@ -50,6 +51,7 @@ export type Snapshot = RoomState & {
   movement: Record<PlayerId, Direction & { sequence: number }>
   match: MatchState
   outcome: ReturnType<typeof result> | null
+  smash?: SmashState
 }
 export type Session = { id: string, code: string, player: PlayerId, token: string }
 export type Failure = { ok: false, message: string, code?: 'expired' | 'duplicate' }
@@ -60,8 +62,8 @@ export type InRoom = { id: string, round: number, phaseEpoch: number }
 export type Vote = InRoom & { requestId: string, value: boolean }
 export type Input = { id: string, round: number, generation: number } & GameScope
 export type Move = Input & Direction & { sequence: number }
-export type Action = Input & { actionId: string, kind: 'interact' | 'drop' | 'dash' | 'emote' | 'throw' | 'ultimate',
-  target?: ActionHint | null, emote?: number, direction?: Direction }
+export type Action = Input & { actionId: string, kind: 'interact' | 'drop' | 'dash' | 'emote' | 'throw' | 'ultimate' | 'racket',
+  target?: ActionHint | null, emote?: number, direction?: Direction, technique?: Technique, rally?: number }
 export type LobbyChange =
   | { kind: 'settings', settings: Settings }
   | { kind: 'profile', profile: Profile }
@@ -72,6 +74,7 @@ export type LobbyChange =
   | { kind: 'end-voyage' }
   | { kind: 'next-level' }
   | { kind: 'abandon-match' }
+  | { kind: 'smash-format', format: SmashFormat }
 export type ActionResult = Input & { actionId: string, tick: number, reply: Reply }
 
 export interface ClientEvents {

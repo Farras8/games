@@ -217,7 +217,9 @@ export function createGameServer({ origins, now = Date.now, automatic = true }: 
       member?.room.move(member.player, payload, now())
     })
     socket.on('input:action', (payload: Action) => {
-      if (!budget() || !payload || !validKey(payload.actionId) || !['interact', 'drop', 'dash', 'emote', 'throw', 'ultimate'].includes(payload.kind)) return
+      if (!budget() || !payload || !validKey(payload.actionId) || !['interact', 'drop', 'dash', 'emote', 'throw', 'ultimate', 'racket'].includes(payload.kind)) return
+      if (payload.kind === 'racket' && (!integer(payload.rally)
+        || !['hit', 'lob', 'drop', 'smash', 'jump', 'dive'].includes(payload.technique ?? ''))) return
       if (payload.kind === 'throw' && (!payload.direction || ![-1, 0, 1].includes(payload.direction.horizontal)
         || ![-1, 0, 1].includes(payload.direction.vertical) || (!payload.direction.horizontal && !payload.direction.vertical))) return
       if (payload.kind === 'emote' && (!integer(payload.emote) || payload.emote >= 5)) return
