@@ -1,6 +1,7 @@
 import type { Session } from '../shared/protocol'
+import type { CardSession } from '../games/color-clash/protocol'
 import type { GameId } from '../shared/game-catalog'
-import { DAPUR, SMASH, releasedGames } from '../shared/game-catalog'
+import { COLOR_CLASH, DAPUR, SMASH, releasedGames } from '../shared/game-catalog'
 
 export type GameEntry = {
   code?: string
@@ -8,7 +9,8 @@ export type GameEntry = {
   replace?: Session
   join?: boolean
   carryRoom?: boolean
-  changeGame?: (id: GameId) => void
+  cardResume?: CardSession
+  changeGame?: (id: GameId, resume?: Session) => void
 }
 
 export type GameView = {
@@ -58,6 +60,17 @@ const registry: Record<GameId, Game> = {
     coverClass: 'smash-cover',
     prepare: () => import('../games/smash-rush'),
     guide: () => import('../games/smash-rush/guide'),
+  },
+  [COLOR_CLASH]: {
+    id: COLOR_CLASH,
+    slug: COLOR_CLASH,
+    title: 'Color Clash',
+    categories: 'Kartu · 2–4 pemain',
+    description: 'Cocokkan warna atau angka, manfaatkan Jejak, dan habiskan kartu sebelum lawan.',
+    modes: ['Solo', 'Main Lokal', 'Main Online'],
+    coverClass: 'color-cover',
+    prepare: () => import('../games/color-clash'),
+    guide: () => import('../games/color-clash/guide'),
   },
 }
 

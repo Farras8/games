@@ -2,7 +2,10 @@
 import { findGame, games, type GameEntry, type GameView } from './platform/games'
 import { initialName, saveDisplayName, saveSound, soundEnabled } from './platform/preferences'
 import { storedSession } from './platform/session'
-import { DAPUR, ROOM_CODE, type GameId } from './shared/game-catalog'
+import { COLOR_CLASH, DAPUR, ROOM_CODE, type GameId } from './shared/game-catalog'
+import { locateColorRoom, savedCardSession } from './games/color-clash/client'
+import { roomClient } from './platform/connection'
+import type { Session } from './shared/protocol'
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 const arcade = get('arcade')
@@ -27,7 +30,7 @@ function notice(message = '') {
 }
 
 function syncCatalog() {
-  resumeButton.hidden = !storedSession()
+  resumeButton.hidden = !storedSession() && !savedCardSession()
   const enabled = soundEnabled()
   soundButton.textContent = enabled ? 'Suara aktif' : 'Suara mati'
   soundButton.setAttribute('aria-pressed', String(enabled))
@@ -95,7 +98,10 @@ async function startGame(game: CatalogGame, entry: GameEntry = {}, update = true
     const module = await game.prepare()
     if (request !== navigation) return
     const url = catalogUrl()
-    if (entry.code) url.searchParams.set('room', entry.code)
+    if (entry.code) {
+      url.searchParams.set('room', entry.code)
+      if (game.id === COLOR_CLASH) url.searchParams.set('game', game.slug)
+    }
     else if (!entry.join) url.searchParams.set('game', game.slug)
     if (entry.carryRoom || !update) history.replaceState(null, '', url)
     else history.pushState(null, '', url)
@@ -103,7 +109,7 @@ async function startGame(game: CatalogGame, entry: GameEntry = {}, update = true
     if (!arcade.hidden) catalogScroll = window.scrollY
     arcade.hidden = true
     host.hidden = false
-    active = module.mount(host, { ...entry, changeGame: id => void changeOnlineGame(id) }, () => void showCatalog())
+    active = module.mount(host, { ...entry, changeGame: (id, resume) => void changeOnlineGame(id, resume) }, () => void showCatalog())
     document.title = game.title + ' · Duo Arcade'
     host.tabIndex = -1
     host.focus({ preventScroll: true })
@@ -118,15 +124,19 @@ async function startGame(game: CatalogGame, entry: GameEntry = {}, update = true
   }
 }
 
-async function changeOnlineGame(id: GameId) {
+async function changeOnlineGame(id: GameId, resume?: Session) {
   const game = findGame(id)
   const view = active
   if (!game || !view || leaving) return
+  const previous = roomClient.session ?? storedSession()
+  const cardResume = id === COLOR_CLASH && previous
+    ? { code: previous.code, token: previous.token, seat: previous.player } : undefined
   leaving = true
   await view.dispose()
+  if (cardResume) roomClient.end('')
   active = undefined
   leaving = false
-  await startGame(game, { carryRoom: true, code: storedSession()?.code }, false)
+  await startGame(game, { carryRoom: true, code: resume?.code ?? previous?.code, cardResume, resume }, false)
 }
 
 async function showGameGuide(game: CatalogGame) {
@@ -142,8 +152,22 @@ async function showGameGuide(game: CatalogGame) {
   }
 }
 
-function launchRoom(code: string | undefined, update = true) {
+async function launchRoom(code: string | undefined, update = true, color = false) {
   const fallback = findGame(DAPUR)!
+  const request = ++navigation
+  if (code && ROOM_CODE.test(code) && !color && code !== savedCardSession()?.code) {
+    notice('Mencari room…')
+    color = await locateColorRoom(code)
+  }
+  if (request !== navigation || active) return
+  if (color || (code && code === savedCardSession()?.code)) {
+    const migrating = storedSession()
+    const cardResume = migrating && migrating.code === code
+      ? { code, token: migrating.token, seat: migrating.player } : undefined
+    if (cardResume) roomClient.end('')
+    void startGame(findGame(COLOR_CLASH)!, { code, join: true, cardResume }, update)
+    return
+  }
   const saved = storedSession()
   if (saved && code && code !== saved.code) {
     void confirmRoute(
@@ -203,7 +227,7 @@ function addCard(game: CatalogGame) {
 function readRoute() {
   const query = new URLSearchParams(location.search)
   if (query.has('room')) {
-    launchRoom(query.get('room')?.trim().toUpperCase(), false)
+    void launchRoom(query.get('room')?.trim().toUpperCase(), false, query.get('game') === COLOR_CLASH)
     return
   }
   if (!query.has('game')) return
@@ -235,11 +259,13 @@ get<HTMLFormElement>('catalog-join-form').addEventListener('submit', event => {
   }
 })
 joinDialog.addEventListener('close', () => {
-  if (joinDialog.returnValue === 'join') launchRoom(get<HTMLInputElement>('catalog-code').value)
+  if (joinDialog.returnValue === 'join') void launchRoom(get<HTMLInputElement>('catalog-code').value)
 })
 resumeButton.addEventListener('click', () => {
   const saved = storedSession()
-  if (saved) launchRoom(saved.code)
+  const color = savedCardSession()
+  if (color) void launchRoom(color.code, true, true)
+  else if (saved) void launchRoom(saved.code)
   else syncCatalog()
 })
 get('arcade-brand').addEventListener('click', event => {

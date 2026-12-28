@@ -8,7 +8,8 @@ import {
 } from '../src/shared/protocol'
 import { STEP_MS } from '../src/sim/rules'
 import { Room, type Peer } from './room'
-import { DAPUR, releasedGames, type GameId } from '../src/shared/game-catalog'
+import { COLOR_CLASH, DAPUR, isDuelGame, type DuelGame, type GameId } from '../src/shared/game-catalog'
+import { cardRooms } from './games/color-clash'
 
 type Options = { origins: string[], now?: () => number, automatic?: boolean }
 const AVAILABLE: Availability[] = ['ready', 'rotate', 'window', 'guide', 'hidden', 'practice']
@@ -39,6 +40,14 @@ export function createGameServer({ origins, now = Date.now, automatic = true }: 
     pingInterval: 2000,
     pingTimeout: 2500,
   })
+  const cards = cardRooms(io.of('/color-clash'), now, code => codes.has(code), reserveDuel)
+
+  function reserveDuel(code: string, gameId: DuelGame, players: { token: string, name: string }[]) {
+    const room = new Room(code, now(), remove, gameId)
+    rooms.set(room.id, room)
+    codes.set(code, room)
+    return players.map(({ token, name }, index) => room.reserve((index + 1) as 1 | 2, token, name, now()))
+  }
 
   function remove(room: Room) {
     rooms.delete(room.id)
@@ -59,7 +68,7 @@ export function createGameServer({ origins, now = Date.now, automatic = true }: 
     let code: string
     do {
       code = Array.from({ length: 6 }, () => ROOM_ALPHABET[randomInt(ROOM_ALPHABET.length)]).join('')
-    } while (codes.has(code))
+    } while (codes.has(code) || cards.has(code))
     const room = new Room(code, now(), remove, gameId)
     rooms.set(room.id, room)
     codes.set(code, room)
@@ -116,7 +125,7 @@ export function createGameServer({ origins, now = Date.now, automatic = true }: 
       if (typeof ack !== 'function' || !validEntry(payload, ack)) return
       const code = typeof payload.code === 'string' ? payload.code.trim().toUpperCase() : ''
       const gameId = payload.gameId ?? DAPUR
-      if (type === 'create' && !releasedGames.includes(gameId)) return invoke(ack, fail('Game belum tersedia.'))
+      if (type === 'create' && !isDuelGame(gameId)) return invoke(ack, fail('Game belum tersedia di layanan room ini.'))
       const request = type + ':' + (type === 'create' ? gameId : code) + ':' + payload.requestId
       const saved = admissions.get(request)
       if (saved && rooms.get(saved.id)?.seats[saved.player]?.token === saved.token) return resume(saved.id, saved.token, ack)
@@ -195,7 +204,16 @@ export function createGameServer({ origins, now = Date.now, automatic = true }: 
       if (!member || !phaseMatches(member.room, payload) || !member.room.matchesGame(payload)) {
         return invoke(ack, fail('Pilihan lobi sudah berubah.'))
       }
-      invoke(ack, member.room.gameLoaded(member.player, payload.proposalId, payload.success, now()))
+      const result = member.room.gameLoaded(member.player, payload.proposalId, payload.success, now())
+      if (result.ok && member.room.gameScope.gameId === COLOR_CLASH) {
+        const room = member.room
+        cards.adopt(room.code, ([1, 2] as const).flatMap(player => {
+          const seat = room.seats[player]
+          return seat ? [{ token: seat.token, name: room.profiles[player].name }] : []
+        }))
+        remove(room)
+      }
+      invoke(ack, result)
     })
     socket.on('match:pause', (payload, ack) => {
       if (!budget() || !payload || !validKey(payload.requestId)) return
@@ -238,6 +256,7 @@ export function createGameServer({ origins, now = Date.now, automatic = true }: 
 
   function tick(time = now()) {
     for (const room of rooms.values()) room.tick(time)
+    cards.tick(time)
     for (const [address, attempt] of attempts) if (attempt.until <= time) attempts.delete(address)
   }
   let nextTick = performance.now() + STEP_MS
@@ -255,6 +274,7 @@ export function createGameServer({ origins, now = Date.now, automatic = true }: 
       codes.clear()
       admissions.clear()
       attempts.clear()
+      cards.clear()
     },
   }
 }

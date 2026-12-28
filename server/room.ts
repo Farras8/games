@@ -138,11 +138,21 @@ export class Room {
     this.broadcast(now)
   }
 
-  attach(player: PlayerId, socket: Peer, now: number, previous?: Seat): Session {
-    const seat: Seat = previous ?? {
-      token: randomBytes(32).toString('hex'), available: 'hidden', vote: false,
+  private newSeat(token = randomBytes(32).toString('hex')): Seat {
+    return {
+      token, available: 'hidden', vote: false,
       movement: { ...NEUTRAL, sequence: 0 }, movedAt: 0, nextProbe: 0, latency: [], queue: [], actions: new Map(), socket: null, until: null,
     }
+  }
+
+  reserve(player: PlayerId, token: string, name: string, now: number): Session {
+    this.seats[player] = { ...this.newSeat(token), until: now + RECOVERY_MS }
+    this.profiles[player].name = name
+    return { id: this.id, code: this.code, token, player }
+  }
+
+  attach(player: PlayerId, socket: Peer, now: number, previous?: Seat): Session {
+    const seat = previous ?? this.newSeat()
     seat.socket = socket
     seat.available = 'hidden'
     seat.until = null
