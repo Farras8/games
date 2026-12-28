@@ -120,6 +120,11 @@ const SHOT_FLIGHT: Record<Stroke, { target: number, time: number, arc: number }>
 const TARGETS: Record<Shot, [number, number, number]> = {
   hit: [2.4, 3.4, 4.4], lob: [4.65, 5.45, 5.7], drop: [.7, .95, 1.45], smash: [2.6, 3.8, 5],
 }
+const SMASH_HEIGHT = 1.95
+const SMASH_COST = 30
+export const PRACTICE_SMASH_POSITION = -2.1
+const PRACTICE_SMASH_TARGET = -3.35
+const shotDistance = (shot: Shot, id: PlayerId, aim: Aim) => TARGETS[shot][1 + aim * side(id)]
 const isShot = (stroke: Stroke): stroke is Shot => (SHOTS as readonly string[]).includes(stroke)
 const hazards = (state: SmashState) => state.rules.mode === 'chaos' && state.rules.hazards
 export const beachWind = (state: SmashState) => (Math.floor((state.rally - 1) / 2) % 2 ? -1 : 1)
@@ -141,6 +146,44 @@ function flightAt(flight: Flight, t: number): Point {
   }
 }
 
+function timeAtNet(fromX: number, targetX: number) {
+  const ratio = Math.abs(fromX / (targetX - fromX))
+  return (1.16 - Math.sqrt(1.16 * 1.16 - .64 * ratio)) / .32
+}
+
+function smashProblem(from: Point, target: number, stamina: number) {
+  if (stamina < SMASH_COST) return 'Stamina rendah'
+  if (from.y < SMASH_HEIGHT) return 'Kok terlalu rendah untuk Smash'
+  if (from.y * (1 - timeAtNet(from.x, target)) <= NET) return 'Dekati net untuk Smash'
+  return ''
+}
+
+export function canSmashNow(state: SmashState, id: PlayerId, aim: Aim = 0) {
+  if (state.phase !== 'rally' || state.team || state.last?.player !== opponents(id)) return false
+  const player = state.players[id]
+  const shuttle = state.shuttle
+  const height = shuttle.y - player.y
+  const target = -side(id) * shotDistance('smash', id, state.rules.mode === 'classic' ? 0 : aim)
+  return !player.recovery && !player.diveAge && !player.pending && shuttle.x * side(id) > 0
+    && Math.abs(shuttle.x - player.x) <= .95 && height >= .3 && height <= 2.15
+    && !smashProblem(shuttle, target, player.stamina)
+}
+
+export function smashPracticePrompt(state: SmashState) {
+  if (state.phase === 'serve') return 'Bersiap di tanda lantai'
+  if (state.phase === 'point') return state.last?.player === 1 && state.last.shot === 'smash'
+    ? 'Smash berhasil!' : 'Ikuti petunjuk pada umpan berikutnya'
+  if (state.phase !== 'rally' || !state.flight) return ''
+  if (state.last?.player === 1) return state.last.shot === 'smash' ? 'Smash berhasil!' : state.feedbackByPlayer[1]?.text ?? ''
+  if (canSmashNow(state, 1)) return 'Tekan Smash!'
+  const player = state.players[1]
+  const progress = (state.tick - state.flight.start) / state.flight.duration
+  if (Math.abs(player.x - PRACTICE_SMASH_POSITION) > .65 && !player.jumpAge) return 'Dekati tanda lantai'
+  if (!player.jumpAge && progress >= .53 && progress <= .72) return 'Lompat sekarang!'
+  if (progress > .76 && state.shuttle.y < SMASH_HEIGHT) return 'Kok terlalu rendah'
+  return player.jumpAge ? 'Tunggu kok dekat raket' : 'Tunggu umpan turun'
+}
+
 function sendShuttle(state: SmashState, id: PlayerId, choice: Stroke, perfect = false, serving = false,
   aim: Aim = 0, pressedAt = state.tick, needsGuard = false) {
   const player = state.players[id]
@@ -153,7 +196,7 @@ function sendShuttle(state: SmashState, id: PlayerId, choice: Stroke, perfect = 
   const plan = (shot: Stroke, direction: Aim, effect?: Ultimate): Flight => {
     const preset = SHOT_FLIGHT[shot]
     let target = preset.target
-    if (advanced && !serving && isShot(shot)) target = TARGETS[shot][1 + direction * side(id)]
+    if (advanced && !serving && isShot(shot)) target = shotDistance(shot, id, direction)
     if (serving && shot === 'hit') target = 2.6
     else if (shot === 'lob' && perfect) target = advanced ? Math.min(5.9, target + .3) : 5.75
     else if (shot === 'lob' && Math.abs(from.x - player.x) > .85 && !serving) target = 6.2
@@ -168,8 +211,7 @@ function sendShuttle(state: SmashState, id: PlayerId, choice: Stroke, perfect = 
       * (perfect && (shot === 'hit' || shot === 'smash') ? .9 : 1) * (effect === 'fire' ? .85 : 1)
     const duration = Math.max(24, Math.round(shot === 'block' || shot === 'feed' ? 60 * preset.time : rawDuration))
       + (effect === 'tornado' ? 6 : 0)
-    const ratio = Math.abs(from.x / (target - from.x))
-    const atNet = (1.16 - Math.sqrt(1.16 * 1.16 - .64 * ratio)) / .32
+    const atNet = timeAtNet(from.x, target)
     const minimumArc = (NET + .11 - from.y * (1 - atNet)) / Math.max(.0001, 4 * atNet * (1 - atNet))
     return { ...from, target, duration, start: state.tick, effect,
       arc: Math.max(preset.arc, shot === 'smash' ? 0 : Math.min(5, minimumArc)) }
@@ -182,16 +224,15 @@ function sendShuttle(state: SmashState, id: PlayerId, choice: Stroke, perfect = 
   }
   let flight = plan(stroke, aim)
   if (stroke === 'smash') {
-    const ratio = Math.abs(from.x / (flight.target - from.x))
-    const netTime = (1.16 - Math.sqrt(1.16 * 1.16 - .64 * ratio)) / .32
-    if (player.stamina < 30 || from.y < 1.95 || flightAt(flight, netTime).y <= NET) {
+    const problem = smashProblem(from, flight.target, player.stamina)
+    if (problem) {
       if (needsGuard) return false
-      note = player.stamina < 30 ? 'Stamina rendah' : 'Sudut smash terlalu rendah'
+      note = problem
       stroke = 'hit'
       perfect = false
       successful = false
       flight = plan(stroke, 0)
-    } else spend(state, player, 30)
+    } else spend(state, player, SMASH_COST)
   } else if (choice === 'drop' && from.y < 1.15) {
     if (needsGuard) return false
     stroke = 'hit'
@@ -267,6 +308,7 @@ function finishPoint(state: SmashState, training?: Training) {
     return
   }
   prepareServe(state, training === 'serve' ? 1 : training === 'smash' ? 2 : id)
+  if (training === 'smash') state.players[1].x = PRACTICE_SMASH_POSITION
 }
 
 function spend(state: SmashState, player: Athlete, amount: number) {
@@ -368,19 +410,28 @@ function advanceSmash(state: SmashState, input: Record<PlayerId, SmashInput>, tr
   }
   for (const id of ATHLETES) applyExtras(state, id, input[id])
   if (state.phase === 'serve') {
-    if (state.server === 2 && (training === 'block' || training === 'aim' || training === 'ultimate')) {
+    if (state.server === 2 && (training === 'block' || training === 'aim' || training === 'ultimate' || training === 'smash')) {
       if (state.until - state.tick === 255) {
         const bot = state.players[2]
         const smash = training === 'block'
         bot.x = 2.3
         state.shuttle = { x: 2.12, y: smash ? 3.8 : 1.7 }
         if (training === 'ultimate') state.players[1].meter = 100
-        sendShuttle(state, 2, smash ? 'smash' : 'hit', false, !smash)
+        if (training === 'smash') state.players[1].x = PRACTICE_SMASH_POSITION
+        sendShuttle(state, 2, smash ? 'smash' : training === 'smash' ? 'lob' : 'hit', false, !smash)
         if (smash && state.flight) state.flight.target = -[3.4, 3.1, 3.7, 2.8, 4][(state.rally - 1) % 5]
+        if (training === 'smash' && state.flight) {
+          state.flight = { ...state.flight, target: PRACTICE_SMASH_TARGET, duration: 160, arc: 2.65 }
+        }
       }
       return
     }
     const choice = input[state.server].technique
+    for (const id of ATHLETES) {
+      if (input[id].technique === 'smash' && !state.team) {
+        feedback(state, id, id === state.server ? 'Servis pakai Pukul atau Lob' : 'Tunggu servis lawan')
+      }
+    }
     if (choice === 'hit' || choice === 'lob' || state.tick >= state.until) {
       sendShuttle(state, state.server, choice === 'lob' ? 'lob' : 'hit', false, true)
     }
@@ -447,10 +498,14 @@ function advanceSmash(state: SmashState, input: Record<PlayerId, SmashInput>, tr
   for (const id of ATHLETES) {
     const player = state.players[id]
     if (player.pending && state.tick >= player.pending.until) {
+      const shot = player.pending.shot
       player.pending = null
       player.recovery = 11
       const tooEarly = state.last?.player !== id && Math.abs(state.shuttle.x - player.x) <= 1.2 && state.shuttle.y - player.y > 2.15
-      feedback(state, id, state.rules.mode === 'classic' ? 'Meleset' : tooEarly ? 'Terlalu awal' : 'Di luar jangkauan')
+      const miss = shot === 'smash' && !state.team
+        ? tooEarly ? 'Lompat atau tunggu kok turun' : 'Smash di luar jangkauan'
+        : state.rules.mode === 'classic' ? 'Meleset' : tooEarly ? 'Terlalu awal' : 'Di luar jangkauan'
+      feedback(state, id, miss)
     }
   }
 }
@@ -459,9 +514,9 @@ export function smashBot(state: SmashState, training: Training, difficulty: Diff
   const speed = { relaxed: .7, normal: .8, hard: 1 }[difficulty]
   const reaction = { relaxed: 21, normal: 15, hard: 9 }[difficulty]
   const idle = { direction: 0, speed }
-  if (training === 'aim' || training === 'block' || training === 'ultimate') return idle
+  if (training === 'aim' || training === 'block' || training === 'ultimate' || training === 'smash') return idle
   if (state.phase === 'serve' && state.server === 2 && state.until - state.tick <= 255) {
-    return { ...idle, technique: training === 'smash' || state.rally % 2 === 0 ? 'lob' : 'hit' }
+    return { ...idle, technique: state.rally % 2 === 0 ? 'lob' : 'hit' }
   }
   if (state.phase !== 'rally' || !state.flight || state.last?.player === 2) return idle
   const player = state.players[2]
@@ -473,7 +528,7 @@ export function smashBot(state: SmashState, training: Training, difficulty: Diff
   const inReach = incoming.x > 0 && Math.abs(player.x - incoming.x) <= .88
   const y = incoming.y - player.y
   let technique: Technique | undefined = inReach && y >= .3 && y <= 2.15
-    ? (training === 'smash' || (training === 'free' && state.hits % 2 === 0) ? 'lob' : 'hit')
+    ? (training === 'free' && state.hits % 2 === 0 ? 'lob' : 'hit')
     : undefined
   if (state.rules.mode === 'duel' && difficulty !== 'relaxed' && technique) {
     if (difficulty === 'hard' && state.last?.shot === 'smash') {

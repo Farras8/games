@@ -16,7 +16,8 @@ import {
 import { resultCard } from './result-card'
 import { loadTour, MEDALS, medalFor, RIVALS, saveTour } from './tour'
 import {
-  ATHLETES, beachWind, clearSmashInput, continueSmash, createSmash, hotZone, opponents, smashBot, smashDemo, stepSmash, winningPoint,
+  ATHLETES, PRACTICE_SMASH_POSITION, beachWind, canSmashNow, clearSmashInput, continueSmash, createSmash,
+  hotZone, opponents, smashBot, smashDemo, smashPracticePrompt, stepSmash, winningPoint,
   type SmashFormat, type SmashInput, type SmashState, type Training,
 } from './sim'
 
@@ -29,7 +30,7 @@ const trainingNames: Record<Training, string> = {
 const practiceCopy: Record<Training, string> = {
   serve: 'Selang-seling servis pendek dan panjang. Target 4 dari 5 percobaan.',
   rally: 'Jaga kok tetap di udara. Target 8 kontak dalam satu reli.',
-  smash: 'Serang umpan tinggi bot. Target 3 smash sah dari 5 umpan.',
+  smash: 'Lompat saat diminta, lalu tekan Smash ketika tombol menyala. Target tiga smash dari lima umpan.',
   free: 'Latihan melawan bot. Ulangi kapan saja dari menu jeda.',
   aim: 'Pukul empat dari enam kok ke zona yang diminta.',
   block: 'Kembalikan tiga dari lima smash, termasuk satu Blok.',
@@ -458,6 +459,7 @@ export function mount(host: HTMLElement, entry: GameEntry, home: () => void): Ga
     const rules: SmashRules = { ...DEFAULT_RULES, mode: kind === 'ultimate' ? 'chaos' : 'duel',
       ultimates: { ...DEFAULT_RULES.ultimates, 1: practiceUltimate.value as Ultimate } }
     state = createSmash('classic', ['smash', 'aim', 'block', 'ultimate'].includes(kind) ? 2 : 1, rules)
+    if (kind === 'smash') state.players[1].x = PRACTICE_SMASH_POSITION
     if (demo) state.players[1].x = -2.1
     tutorDemo = demo
     tutorContact = tutorBlock = false
@@ -934,9 +936,10 @@ export function mount(host: HTMLElement, entry: GameEntry, home: () => void): Ga
   function renderArena() {
     const snap = mode === 'online' ? client.snapshot : null
     const gear = snap ? { 1: snap.profiles[1].character, 2: snap.profiles[2].character } : outfits
-    const seat = client.session?.player ?? 1
+    const seat = snap ? client.session?.player ?? 1 : 1
     court.draw(state, gear, { timingCue, reducedMotion, mutePlayer: muteEmotes && snap ? opponents(seat) : undefined,
-      target: mode === 'practice' && training === 'aim' ? attempts % 2 ? 'far' : 'near' : undefined })
+      target: mode !== 'practice' ? undefined : training === 'smash' ? 'smash'
+        : training === 'aim' ? attempts % 2 ? 'far' : 'near' : undefined })
     effects(state)
     recordResult(Boolean(snap))
     const team = state.team
@@ -946,6 +949,7 @@ export function mount(host: HTMLElement, entry: GameEntry, home: () => void): Ga
     show(get('emote-bar'), social)
     const picker = get('emote-picker')
     picker.classList.toggle('smash-emote-right', emoteOwner === 2)
+    let smashReadyPlayer: PlayerId | undefined
     for (const id of ATHLETES) {
       print(get('name-' + id), playerName(id) + (snap && client.session?.player === id ? ' · Kamu' : ''))
       print(get('score-' + id), String(team ? team.contribution[id] : state.score[id]))
@@ -960,10 +964,18 @@ export function mount(host: HTMLElement, entry: GameEntry, home: () => void): Ga
       show(ultimate, state.rules.mode === 'chaos')
       ultimate.disabled = state.phase !== 'rally' || athlete.meter < 100 || athlete.used
       print(ultimate, athlete.armedAt !== null ? 'Batal' : athlete.meter >= 100 ? 'Jurus' : athlete.meter + '%')
-      print(panel.querySelector<HTMLElement>('[data-shot="smash"]')!, team ? 'Umpan' : 'Smash')
+      const smashButton = panel.querySelector<HTMLButtonElement>('[data-shot="smash"]')!
+      const controlId = mode === 'local' ? id : 1
+      const aim = automatic[controlId] ? 0 : controls.direction(controlId)
+      const ready = live && (timingCue || (mode === 'practice' && training === 'smash'))
+        && (mode === 'local' || id === seat) && canSmashNow(state, id, aim)
+      if (ready) smashReadyPlayer = id
+      smashButton.dataset.ready = String(ready)
+      print(smashButton, team ? 'Umpan' : ready ? 'Smash!' : 'Smash')
       const cue = state.feedbackByPlayer[id]
-      const visible = state.phase === 'rally' && cue && state.tick - cue.at < 36
-      print(get('cue-' + id), visible && state.rules.mode !== 'classic' ? cue.text : '')
+      const visible = cue && state.tick - cue.at < 36 && (state.phase === 'rally'
+        || (state.phase === 'serve' && (cue.text.startsWith('Servis pakai') || cue.text === 'Tunggu servis lawan')))
+      print(get('cue-' + id), ready ? 'Smash sekarang!' : visible && state.rules.mode !== 'classic' ? cue.text : '')
     }
     const challenge = snap?.smashLobby?.challenge ?? (!snap ? localChallenge : null)
     const agreed = challenge?.votes[1] && challenge.votes[2] ? CHALLENGES[challenge.id] : ''
@@ -976,7 +988,8 @@ export function mount(host: HTMLElement, entry: GameEntry, home: () => void): Ga
       : mode === 'practice' ? trainingNames[training] : 'Gim ' + state.game
       + (state.format === 'series' ? ' · ' + state.wins[1] + '–' + state.wins[2] : ''))
     const practiceHint = mode === 'practice' && training === 'aim' ? 'Pukul ' + (attempts % 2 ? 'jauh' : 'dekat') + ' · ' + successes + '/6'
-      : mode === 'practice' && training === 'block' ? 'Blok ' + state.stats[1].blocks + ' · Kembali ' + successes + '/5' : ''
+      : mode === 'practice' && training === 'block' ? 'Blok ' + state.stats[1].blocks + ' · Kembali ' + successes + '/5'
+        : mode === 'practice' && training === 'smash' ? smashPracticePrompt(state) + ' · ' + successes + '/' + attempts : ''
     print(get('phase-label'), practiceHint || (state.phase === 'serve' ? 'Servis · ' + playerName(state.server)
       + ' · ' + Math.max(1, Math.ceil((state.until - state.tick) / 60)) + ' dtk' + arenaHint
       : state.phase === 'rally' ? (setPoint && !team && mode !== 'practice' ? 'Poin penentu · ' : '') + 'Reli ' + state.hits : ''))
@@ -984,7 +997,9 @@ export function mount(host: HTMLElement, entry: GameEntry, home: () => void): Ga
     const feedback = state.feedback
     print(get('feedback'), state.phase === 'point' && point ? (team ? 'Kesempatan berkurang · ' : playerName(point.player) + ' +1 · ')
       + ({ in: 'Kok masuk', net: 'Kena net', out: 'Kok keluar' }[point.reason])
-      : state.rules.mode === 'classic' && state.phase === 'rally' && feedback && state.tick - feedback.at < 36 ? feedback.text : '')
+      : state.rules.mode === 'classic' && !smashReadyPlayer && feedback && state.tick - feedback.at < 36
+        && (state.phase === 'rally' || (state.phase === 'serve'
+          && (feedback.text.startsWith('Servis pakai') || feedback.text === 'Tunggu servis lawan'))) ? feedback.text : '')
     print(get('tip'), mode === 'practice' ? practiceCopy[training] + ' ' + progress()
       : state.phase === 'serve' ? ['Pukul untuk servis pendek · Lob untuk servis panjang.', agreed].filter(Boolean).join(' · ')
         : chaos ? ATHLETES.map(id => playerName(id) + ' · ' + ULTIMATE_INFO[state.rules.ultimates[id]][0] + ' '
@@ -1033,10 +1048,10 @@ export function mount(host: HTMLElement, entry: GameEntry, home: () => void): Ga
         : 'Siap lagi untuk melanjutkan.'), ...buttons, button('Panduan', openGuide), button('Kontrol', openControls), button('Katalog', home))
     } else if (phase === 'countdown' || countdown > 0) {
       dialog(String(Math.max(1, remaining)), 'Bersiap di garis servis.')
-    } else if (mode === 'practice' && (training === 'aim' || training === 'block') && attempts >= (tutorDemo ? 1 : training === 'aim' ? 6 : 5)) {
+    } else if (trainingFinished()) {
       dialog(tutorDemo ? 'Contoh selesai' : 'Latihan selesai', progress(),
         button('Ulangi', () => startTraining(training, trainingRoom), true),
-        button('Lihat contoh', () => startTraining(training, trainingRoom, true)),
+        ...(training === 'smash' ? [] : [button('Lihat contoh', () => startTraining(training, trainingRoom, true))]),
         button(trainingRoom ? 'Kembali ke lobi' : 'Pilih latihan lain', () => { exitTraining(); practiceMenu = true; update() }))
     } else if (mode === 'tour' && state.phase === 'finished') {
       const next = rival + 1
@@ -1105,6 +1120,11 @@ export function mount(host: HTMLElement, entry: GameEntry, home: () => void): Ga
     return 'Skor ' + state.score[1] + '–' + state.score[2]
   }
 
+  function trainingFinished() {
+    if (mode !== 'practice' || !['aim', 'block', 'smash'].includes(training)) return false
+    return attempts >= (tutorDemo ? 1 : training === 'aim' ? 6 : 5)
+  }
+
   function trainingProgress() {
     if (training === 'aim' || training === 'block') {
       if (state.phase === 'serve') {
@@ -1165,9 +1185,7 @@ export function mount(host: HTMLElement, entry: GameEntry, home: () => void): Ga
       if (input.ultimate !== undefined && state.rules.mode === 'chaos') {
         client.smashAction({ kind: 'ultimate', aim: input.ultimate })
       }
-    } else if (mode !== 'online' && playing() && !paused && !issue() && !exitBlocked
-      && !(mode === 'practice' && (training === 'aim' || training === 'block')
-        && attempts >= (tutorDemo ? 1 : training === 'aim' ? 6 : 5))) {
+    } else if (mode !== 'online' && playing() && !paused && !issue() && !exitBlocked && !trainingFinished()) {
       bank += elapsed
       while (bank >= 1000 / 60) {
         bank -= 1000 / 60
@@ -1180,8 +1198,7 @@ export function mount(host: HTMLElement, entry: GameEntry, home: () => void): Ga
           stepSmash(state, { 1: localInput(1), 2: opponent },
             mode === 'practice' ? training : undefined)
           if (mode === 'practice') trainingProgress()
-          if (mode === 'practice' && (training === 'aim' || training === 'block')
-            && attempts >= (tutorDemo ? 1 : training === 'aim' ? 6 : 5)) { bank = 0; break }
+          if (trainingFinished()) { bank = 0; break }
         }
       }
     }

@@ -1,4 +1,4 @@
-import { ATHLETES, BASELINE, NET, hotZone, type SmashState } from './sim'
+import { ATHLETES, BASELINE, NET, PRACTICE_SMASH_POSITION, hotZone, type SmashState } from './sim'
 import { EMOTES, type Arena } from './rules'
 
 const W = 960
@@ -17,7 +17,7 @@ const palettes: Record<Arena, [string, string, string, string]> = {
   volcano: ['#301d2e', '#8d3c32', '#422c3b', '#76513f'],
 }
 type Options = { timingCue: boolean, reducedMotion: boolean, mutePlayer?: 1 | 2,
-  target?: 'near' | 'far' }
+  target?: 'near' | 'far' | 'smash' }
 
 export class Court {
   private readonly ctx: CanvasRenderingContext2D
@@ -50,7 +50,8 @@ export class Court {
       }
     }
     if (options.target) {
-      const [min, max] = options.target === 'near' ? [1.8, 2.9] : [4, 5.1]
+      const [min, max] = options.target === 'smash' ? [PRACTICE_SMASH_POSITION - .35, PRACTICE_SMASH_POSITION + .35]
+        : options.target === 'near' ? [1.8, 2.9] : [4, 5.1]
       ctx.fillStyle = '#dcfc98b3'
       ctx.fillRect(sx(min), floor + 2, sx(max) - sx(min), 8)
     }

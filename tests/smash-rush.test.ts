@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { continueSmash, createSmash, smashDemo, stepSmash, winningPoint, type SmashInput, type SmashState, type Technique }
+import { canSmashNow, continueSmash, createSmash, smashDemo, smashPracticePrompt, stepSmash, winningPoint,
+  type SmashInput, type SmashState, type Technique }
   from '../src/games/smash-rush/sim'
 import { DEFAULT_RULES } from '../src/games/smash-rush/rules'
 import { medalFor } from '../src/games/smash-rush/tour'
@@ -197,5 +198,30 @@ describe('Smash Rush v2 rules', () => {
       expect(match.point).toMatchObject({ player: 1, reason: 'in', x: training === 'aim' ? 2.4 : 1.25 })
       if (training === 'block') expect(match.stats[1].blocks).toBe(1)
     }
+  })
+
+  it('gives the smash practice player time to react to the jump and swing cues', () => {
+    const match = createSmash('classic', 2, { ...DEFAULT_RULES, mode: 'duel' })
+    let jumpAt: number | undefined
+    let swingAt: number | undefined
+    for (let i = 0; i < 250 && match.phase !== 'point'; i += 1) {
+      if (jumpAt === undefined && smashPracticePrompt(match) === 'Lompat sekarang!') jumpAt = i + 12
+      if (swingAt === undefined && canSmashNow(match, 1)) swingAt = i + 12
+      stepSmash(match, {
+        1: { direction: 0, jump: i === jumpAt, technique: i === swingAt ? 'smash' : undefined },
+        2: { direction: 0 },
+      }, 'smash')
+    }
+    expect(jumpAt).toBeDefined()
+    expect(swingAt).toBeDefined()
+    expect(match.stats[1].smashes).toBe(1)
+    expect(match.point).toMatchObject({ player: 1, reason: 'in' })
+  })
+
+  it('explains how to serve when Smash is pressed before the rally', () => {
+    const match = createSmash()
+    tick(match, { technique: 'smash' })
+    expect(match.phase).toBe('serve')
+    expect(match.feedbackByPlayer[1]?.text).toBe('Servis pakai Pukul atau Lob')
   })
 })

@@ -89,7 +89,7 @@ export class SmashControls {
     }
   }
 
-  private direction(id: PlayerId): Aim {
+  direction(id: PlayerId): Aim {
     const groups = this.single() ? bindings : [bindings[id - 1]]
     const keyAxis = Number(groups.some(binding => this.keys.has(binding.right)))
       - Number(groups.some(binding => this.keys.has(binding.left)))
