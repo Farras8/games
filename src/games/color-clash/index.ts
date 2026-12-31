@@ -2,10 +2,10 @@ import QRCode from 'qrcode'
 import type { GameEntry, GameView } from '../../platform/games'
 import { findGame, games } from '../../platform/games'
 import { initialName } from '../../platform/preferences'
-import { COLOR_CLASH, ROOM_CODE, isDuelGame } from '../../shared/game-catalog'
+import { BRAIN_BRAWL, HANGMAN, ROOM_CODE, UNO_SLUG, UNO_TITLE, isDuelGame } from '../../shared/game-catalog'
 import { CardClient, savedCardSession } from './client'
 import { showGuide } from './guide'
-import { COLORS, EMOTES, LEVELS, families, nameOf, symbols, teamOf, type Card, type Color, type Seat, type Settings } from './rules'
+import { COLORS, EMOTES, LEVELS, families, labels, nameOf, symbols, teamOf, type Card, type Color, type Seat, type Settings } from './rules'
 import type { Action } from './sim'
 import { human, Table, type Command, type TableView } from './table'
 import './style.css'
@@ -41,11 +41,27 @@ function select(label: string, options: [string, string][], value: string, run: 
 }
 function face(card: Card, element: HTMLElement) {
   element.classList.add('cc-card', 'cc-' + (card.color ?? 'neutral'))
-  const mark = String(card.number ?? symbols[card.kind])
-  element.append(node('span', mark, 'cc-corner'), node('span', card.color ? families[card.color].symbol : '✧', 'cc-orbit'),
-    node('strong', mark, 'cc-number'), node('span', mark, 'cc-corner cc-corner-end'))
+  element.dataset.kind = card.kind
+  const mark = String(card.number ?? (card.kind === 'reverse' ? '⇄' : symbols[card.kind]))
+  const art = node('span', '', 'cc-card-art')
+  art.setAttribute('aria-hidden', 'true')
+  const suit = card.color ? families[card.color] : undefined
+  art.append(
+    node('span', mark, 'cc-corner'),
+    node('span', suit?.symbol ?? '◆', 'cc-suit'),
+    node('strong', mark, 'cc-number'),
+    node('span', card.kind === 'number' && suit ? suit.label : labels[card.kind], 'cc-card-caption'),
+  )
+  element.append(art)
+  if (element.tagName !== 'BUTTON') element.setAttribute('role', 'img')
   element.setAttribute('aria-label', nameOf(card))
   return element
+}
+
+function cardBackMark() {
+  const back = node('span', '', 'cc-card-back')
+  back.setAttribute('aria-hidden', 'true')
+  return back
 }
 
 export function mount(host: HTMLElement, entry: GameEntry, home: () => void): GameView {
@@ -55,7 +71,7 @@ export function mount(host: HTMLElement, entry: GameEntry, home: () => void): Ga
   toast.setAttribute('role', 'status')
   const sponsor = node('header', '', 'cc-header')
   const brand = node('div')
-  brand.append(node('h1', 'Color Clash'))
+  brand.append(node('h1', UNO_TITLE))
   const controls = row(button('Katalog', home, true), button('Panduan', openGuide, true))
   sponsor.append(brand, controls)
   root.append(sponsor, toast, content)
@@ -99,7 +115,7 @@ export function mount(host: HTMLElement, entry: GameEntry, home: () => void): Ga
     if (online.session && online.session.code !== shared) {
       shared = online.session.code
       const url = new URL(location.href)
-      url.searchParams.set('game', COLOR_CLASH)
+      url.searchParams.set('game', UNO_SLUG)
       url.searchParams.set('room', shared)
       history.replaceState(null, '', url)
     }
@@ -112,7 +128,9 @@ export function mount(host: HTMLElement, entry: GameEntry, home: () => void): Ga
         if (online.snapshot?.proposal?.id === proposal.id) void online.send({ kind: 'switch-loaded', proposal: proposal.id, success })
       })
     }
-  }, transfer => entry.changeGame?.(transfer.game, transfer.session))
+  }, transfer => entry.changeGame?.(transfer.game, transfer.session),
+  session => entry.changeGame?.(BRAIN_BRAWL, undefined, session),
+  session => entry.changeGame?.(HANGMAN, undefined, session))
   try { cardBack = sessionStorage.getItem('color-clash-card-back') || 'stars' } catch { /* use the default pattern */ }
   root.dataset.back = cardBack
   const seatName = (id: Seat, from = view) => from?.seats.find(item => item.id === id)?.player?.name ?? 'Kursi ' + id
@@ -280,10 +298,10 @@ export function mount(host: HTMLElement, entry: GameEntry, home: () => void): Ga
 
   async function invite(kind: 'copy' | 'share' | 'qr', code: string) {
     const url = new URL(location.href)
-    url.searchParams.set('game', COLOR_CLASH)
+    url.searchParams.set('game', UNO_SLUG)
     url.searchParams.set('room', code)
     if (kind === 'share' && navigator.share) {
-      try { await navigator.share({ title: 'Main Color Clash', url: url.href }); return } catch { /* keep the invitation available */ }
+      try { await navigator.share({ title: 'Main ' + UNO_TITLE, url: url.href }); return } catch { /* keep the invitation available */ }
     }
     if (kind !== 'qr') {
       try { await navigator.clipboard.writeText(url.href); localMessage = 'Tautan disalin.'; render(); return } catch { /* use a selectable link */ }
@@ -291,7 +309,7 @@ export function mount(host: HTMLElement, entry: GameEntry, home: () => void): Ga
     if (dialog?.open || lifecycle.signal.aborted) return
     const modal = node('dialog', '', 'cc-dialog arcade-dialog')
     dialog = modal
-    modal.setAttribute('aria-label', 'Undangan Color Clash')
+    modal.setAttribute('aria-label', 'Undangan ' + UNO_TITLE)
     const link = node('input')
     link.readOnly = true
     link.value = url.href
@@ -391,7 +409,7 @@ export function mount(host: HTMLElement, entry: GameEntry, home: () => void): Ga
   function clearRoomLink() {
     const url = new URL(location.href)
     url.searchParams.delete('room')
-    url.searchParams.set('game', COLOR_CLASH)
+    url.searchParams.set('game', UNO_SLUG)
     history.replaceState(null, '', url)
   }
 
@@ -417,15 +435,13 @@ export function mount(host: HTMLElement, entry: GameEntry, home: () => void): Ga
       else if (proposal.stage === 'confirm') wrap.append(row(button('Setuju', reply('accept')), button('Tetap di sini', reply('decline'), true)))
     } else {
       const tooMany = state.seats.filter(item => item.player?.type === 'human').length > 2
-      if (tooMany) wrap.append(node('p', 'Game lain mendukung dua orang. Atur pemain di lobi untuk pindah.', 'cc-meta'))
-      else {
-        const choices = node('details')
-        choices.append(node('summary', 'Ganti game'), row(...games.flatMap(game => {
-          const id = game.id
-          return isDuelGame(id) ? [button(game.title, () => send({ kind: 'switch', destination: id }), true)] : []
-        })))
-        wrap.append(choices)
-      }
+      if (tooMany) wrap.append(node('p', 'Dapur Ombak dan Smash Rush mendukung dua pemain.', 'cc-meta'))
+      const choices = node('details')
+      choices.append(node('summary', 'Ganti game'), row(...games.flatMap(game => {
+        const id = game.id
+        return id === BRAIN_BRAWL || id === HANGMAN || !tooMany && isDuelGame(id) ? [button(game.title, () => send({ kind: 'switch', destination: id }), true)] : []
+      })))
+      wrap.append(choices)
     }
     return wrap
   }
@@ -493,7 +509,7 @@ export function mount(host: HTMLElement, entry: GameEntry, home: () => void): Ga
     ctx.strokeRect(30, 30, 840, 420)
     ctx.fillStyle = '#6fdfba'
     ctx.font = '600 30px system-ui'
-    ctx.fillText('COLOR CLASH', 72, 105)
+    ctx.fillText(UNO_TITLE, 72, 105)
     ctx.fillStyle = '#fff7df'
     ctx.font = '700 58px system-ui'
     ctx.fillText(title, 72, 206, 760)
@@ -502,7 +518,7 @@ export function mount(host: HTMLElement, entry: GameEntry, home: () => void): Ga
     if (names.length) ctx.fillText(names.join('  ·  '), 72, 364, 750)
     const link = node('a')
     link.href = canvas.toDataURL('image/png')
-    link.download = 'color-clash-hasil.png'
+    link.download = 'uno-hasil.png'
     link.click()
   }
 
@@ -541,7 +557,7 @@ export function mount(host: HTMLElement, entry: GameEntry, home: () => void): Ga
       const names = row(node('strong', seatName(item.id)), node('span', indicator, 'cc-meta'))
       if (!muted && item.emote) names.append(node('span', item.emote, 'cc-emote'))
       const backs = node('div', '', 'cc-backs')
-      for (let i = 0; i < Math.min(count, 5); i++) backs.append(node('span', '✧'))
+      for (let i = 0; i < Math.min(count, 5); i++) backs.append(cardBackMark())
       backs.setAttribute('aria-hidden', 'true')
       opponent.append(names, backs, node('span', count + ' kartu' + (state.rules.teams ? ' · Tim ' + teamOf(item.id) : ''), 'cc-meta'))
       opponents.append(opponent)
@@ -554,13 +570,18 @@ export function mount(host: HTMLElement, entry: GameEntry, home: () => void): Ga
     turn.setAttribute('aria-live', 'polite')
     if (state.resumeAt) turn.append(clock(state.resumeAt, state.time))
     else if (round.deadline !== null && enabled) turn.append(clock(round.deadline, state.time))
-    const draw = button('Ambil · ' + round.pile, () => act({ kind: 'draw' }), true)
+    const draw = button('', () => act({ kind: 'draw' }), true)
     draw.classList.add('cc-draw')
+    draw.append(cardBackMark(), node('span', 'Ambil · ' + round.pile, 'cc-draw-label'))
     draw.disabled = !(enabled && isMine && round.kind === 'turn' && round.drawn === undefined && !needsReveal())
     const color = families[round.color]
     const colorRow = row(node('span', color.symbol + ' ' + color.label, 'cc-chip cc-' + round.color))
     if (round.trace) colorRow.append(node('span', 'Jejak · ' + families[round.trace].label, 'cc-chip cc-trace'))
-    center.append(turn, row(draw, face(round.top, node('div'))), colorRow)
+    const discard = node('div', '', 'cc-discard')
+    discard.append(face(round.top, node('div')), node('span', 'Kartu aktif', 'cc-draw-label'))
+    const piles = node('div', '', 'cc-piles')
+    piles.append(draw, discard)
+    center.append(turn, piles, colorRow)
     sky.append(center)
     const log = round.log.at(-1)
     if (log) sky.append(node('p', (log.seat ? seatName(log.seat) + ' ' : '') + log.text, 'cc-event'))

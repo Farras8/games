@@ -2,10 +2,13 @@
 import { findGame, games, type GameEntry, type GameView } from './platform/games'
 import { initialName, saveDisplayName, saveSound, soundEnabled } from './platform/preferences'
 import { storedSession } from './platform/session'
-import { COLOR_CLASH, DAPUR, ROOM_CODE, type GameId } from './shared/game-catalog'
+import { BRAIN_BRAWL, COLOR_CLASH, DAPUR, HANGMAN, ROOM_CODE, isDuelGame, type GameId } from './shared/game-catalog'
 import { locateColorRoom, savedCardSession } from './games/color-clash/client'
+import { resolveRoomGame, savedBrainSession } from './games/brain-brawl/client'
+import { savedHangmanSession } from './games/hangman/client'
 import { roomClient } from './platform/connection'
 import type { Session } from './shared/protocol'
+import type { CardSession } from './games/color-clash/protocol'
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 const arcade = get('arcade')
@@ -30,7 +33,7 @@ function notice(message = '') {
 }
 
 function syncCatalog() {
-  resumeButton.hidden = !storedSession() && !savedCardSession()
+  resumeButton.hidden = !storedSession() && !savedCardSession() && !savedBrainSession() && !savedHangmanSession()
   const enabled = soundEnabled()
   soundButton.textContent = enabled ? 'Suara aktif' : 'Suara mati'
   soundButton.setAttribute('aria-pressed', String(enabled))
@@ -100,7 +103,7 @@ async function startGame(game: CatalogGame, entry: GameEntry = {}, update = true
     const url = catalogUrl()
     if (entry.code) {
       url.searchParams.set('room', entry.code)
-      if (game.id === COLOR_CLASH) url.searchParams.set('game', game.slug)
+      if (!isDuelGame(game.id)) url.searchParams.set('game', game.slug)
     }
     else if (!entry.join) url.searchParams.set('game', game.slug)
     if (entry.carryRoom || !update) history.replaceState(null, '', url)
@@ -109,7 +112,7 @@ async function startGame(game: CatalogGame, entry: GameEntry = {}, update = true
     if (!arcade.hidden) catalogScroll = window.scrollY
     arcade.hidden = true
     host.hidden = false
-    active = module.mount(host, { ...entry, changeGame: (id, resume) => void changeOnlineGame(id, resume) }, () => void showCatalog())
+    active = module.mount(host, { ...entry, changeGame: (id, resume, migrating) => void changeOnlineGame(id, resume, migrating) }, () => void showCatalog())
     document.title = game.title + ' · Duo Arcade'
     host.tabIndex = -1
     host.focus({ preventScroll: true })
@@ -124,19 +127,21 @@ async function startGame(game: CatalogGame, entry: GameEntry = {}, update = true
   }
 }
 
-async function changeOnlineGame(id: GameId, resume?: Session) {
+async function changeOnlineGame(id: GameId, resume?: Session, migrating?: CardSession) {
   const game = findGame(id)
   const view = active
   if (!game || !view || leaving) return
   const previous = roomClient.session ?? storedSession()
-  const cardResume = id === COLOR_CLASH && previous
-    ? { code: previous.code, token: previous.token, seat: previous.player } : undefined
+  const fromDuel = previous ? { code: previous.code, token: previous.token, seat: previous.player } : undefined
+  const cardResume = id === COLOR_CLASH ? migrating ?? fromDuel : undefined
+  const brainResume = id === BRAIN_BRAWL ? migrating ?? fromDuel : undefined
+  const hangmanResume = id === HANGMAN ? migrating ?? fromDuel : undefined
   leaving = true
   await view.dispose()
-  if (cardResume) roomClient.end('')
+  if ((cardResume || brainResume || hangmanResume) && !migrating) roomClient.end('')
   active = undefined
   leaving = false
-  await startGame(game, { carryRoom: true, code: resume?.code ?? previous?.code, cardResume, resume }, false)
+  await startGame(game, { carryRoom: true, code: resume?.code ?? migrating?.code ?? previous?.code, cardResume, brainResume, hangmanResume, resume }, false)
 }
 
 async function showGameGuide(game: CatalogGame) {
@@ -152,19 +157,42 @@ async function showGameGuide(game: CatalogGame) {
   }
 }
 
-async function launchRoom(code: string | undefined, update = true, color = false) {
+async function launchRoom(code: string | undefined, update = true, hint?: GameId) {
   const fallback = findGame(DAPUR)!
   const request = ++navigation
-  if (code && ROOM_CODE.test(code) && !color && code !== savedCardSession()?.code) {
+  let actual = hint
+  if (code && ROOM_CODE.test(code)) {
     notice('Mencari room…')
-    color = await locateColorRoom(code)
+    const found = await resolveRoomGame(code)
+    if (found) actual = found
+    else if (found === undefined && !actual) {
+      if (code === savedCardSession()?.code || await locateColorRoom(code)) actual = COLOR_CLASH
+    }
   }
   if (request !== navigation || active) return
-  if (color || (code && code === savedCardSession()?.code)) {
+  const brain = savedBrainSession()
+  const card = savedCardSession()
+  const hangman = savedHangmanSession()
+  const stored = storedSession()
+  if (actual === HANGMAN || !actual && code && code === hangman?.code) {
+    const hangmanResume = code && code === stored?.code ? { code, token: stored.token, seat: stored.player }
+      : [hangman, brain, card].find(session => code && code === session?.code)
+    if (hangmanResume && code === stored?.code) roomClient.end('')
+    void startGame(findGame(HANGMAN)!, { code, join: true, hangmanResume }, update)
+    return
+  }
+  if (actual === BRAIN_BRAWL || !actual && code && code === brain?.code) {
+    const brainResume = code === stored?.code && stored ? { code: stored.code, token: stored.token, seat: stored.player }
+      : [card, hangman].find(session => code && code === session?.code)
+    if (brainResume && code === stored?.code) roomClient.end('')
+    void startGame(findGame(BRAIN_BRAWL)!, { code, join: true, brainResume }, update)
+    return
+  }
+  if (actual === COLOR_CLASH || !actual && code && code === card?.code) {
     const migrating = storedSession()
     const cardResume = migrating && migrating.code === code
-      ? { code, token: migrating.token, seat: migrating.player } : undefined
-    if (cardResume) roomClient.end('')
+      ? { code, token: migrating.token, seat: migrating.player } : [brain, hangman].find(session => code && code === session?.code)
+    if (migrating && migrating.code === code) roomClient.end('')
     void startGame(findGame(COLOR_CLASH)!, { code, join: true, cardResume }, update)
     return
   }
@@ -185,6 +213,7 @@ async function launchRoom(code: string | undefined, update = true, color = false
 function addCard(game: CatalogGame) {
   const card = document.createElement('article')
   card.className = 'game-card'
+  card.dataset.category = game.categories.split(' · ')[0]
   card.setAttribute('aria-labelledby', game.id + '-title')
   const cover = document.createElement('div')
   cover.className = 'game-cover ' + game.coverClass
@@ -227,7 +256,7 @@ function addCard(game: CatalogGame) {
 function readRoute() {
   const query = new URLSearchParams(location.search)
   if (query.has('room')) {
-    void launchRoom(query.get('room')?.trim().toUpperCase(), false, query.get('game') === COLOR_CLASH)
+    void launchRoom(query.get('room')?.trim().toUpperCase(), false, findGame(query.get('game'))?.id)
     return
   }
   if (!query.has('game')) return
@@ -240,6 +269,23 @@ function readRoute() {
 }
 
 games.forEach(addCard)
+if (games.length >= 4) {
+  const list = get('game-cards')
+  const filter = document.createElement('label')
+  filter.className = 'catalog-filter'
+  filter.textContent = 'Kategori'
+  const input = document.createElement('select')
+  input.add(new Option('Semua', ''))
+  const categories = new Set(games.map(game => game.categories.split(' · ')[0]))
+  for (const item of categories) input.add(new Option(item, item))
+  input.onchange = () => {
+    for (const card of Array.from(list.querySelectorAll<HTMLElement>('.game-card'))) {
+      card.hidden = Boolean(input.value && input.value !== card.dataset.category)
+    }
+  }
+  filter.append(input)
+  list.before(filter)
+}
 syncCatalog()
 const joinDialog = get<HTMLDialogElement>('join-dialog')
 get('join-code').addEventListener('click', () => {
@@ -264,7 +310,11 @@ joinDialog.addEventListener('close', () => {
 resumeButton.addEventListener('click', () => {
   const saved = storedSession()
   const color = savedCardSession()
-  if (color) void launchRoom(color.code, true, true)
+  const brain = savedBrainSession()
+  const hangman = savedHangmanSession()
+  if (hangman) void launchRoom(hangman.code, true, HANGMAN)
+  else if (brain) void launchRoom(brain.code, true, BRAIN_BRAWL)
+  else if (color) void launchRoom(color.code, true, COLOR_CLASH)
   else if (saved) void launchRoom(saved.code)
   else syncCatalog()
 })

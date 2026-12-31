@@ -1,6 +1,6 @@
 import { randomInt, randomUUID } from 'node:crypto'
 import type { Namespace, Socket } from 'socket.io'
-import { COLOR_CLASH, ROOM_ALPHABET, ROOM_CODE, isDuelGame, type DuelGame, type GameId } from '../../src/shared/game-catalog'
+import { BRAIN_BRAWL, COLOR_CLASH, HANGMAN, ROOM_ALPHABET, ROOM_CODE, UNO_TITLE, isDuelGame, type DuelGame, type GameId } from '../../src/shared/game-catalog'
 import type { Reply, Session } from '../../src/shared/protocol'
 import { COLOR_VERSION, type CardClientEvents, type CardServerEvents, type CardSnapshot } from '../../src/games/color-clash/protocol'
 import type { Seat } from '../../src/games/color-clash/rules'
@@ -11,7 +11,7 @@ type Peer = Socket<CardClientEvents, CardServerEvents>
 type Member = { seat: Seat, token: string, key: string, socket?: Peer, replies: Map<string, Reply> }
 type Room = {
   code: string, table: Table, members: Set<Member>, revision: number, touched: number
-  switching?: { players: Member[], selection: GameSelection<GameId> }
+  switching?: { players: Member[], selection: GameSelection<GameId, Seat> }
 }
 type MigratingPlayer = { token: string, name: string }
 const EXPIRE = 30_000
@@ -20,7 +20,9 @@ const UID = /^[a-zA-Z0-9_-]{16,64}$/
 const fail = (message: string) => ({ ok: false as const, message })
 
 export function cardRooms(channel: Namespace<CardClientEvents, CardServerEvents>, now: () => number,
-  used: (code: string) => boolean, moveToDuel: (code: string, destination: DuelGame, players: MigratingPlayer[]) => Session[]) {
+  used: (code: string) => boolean, moveToDuel: (code: string, destination: DuelGame, players: MigratingPlayer[]) => Session[],
+  moveToBrain: (code: string, players: MigratingPlayer[]) => void,
+  moveToHangman: (code: string, players: MigratingPlayer[]) => void) {
   const rooms = new Map<string, Room>()
   const attempts = new Map<string, { until: number, count: number }>()
   const entryTickets = new Map<string, { room: Room, member: Member }>()
@@ -33,8 +35,8 @@ export function cardRooms(channel: Namespace<CardClientEvents, CardServerEvents>
     const switching = room.switching
     const proposal = switching?.selection.proposal
     return { ...room.table.view(seat, time), code: room.code, revision: room.revision,
-      proposal: switching && proposal && isDuelGame(proposal.destination) ? {
-        id: proposal.id, by: switching.players[proposal.by - 1].seat, destination: proposal.destination, stage: proposal.stage,
+      proposal: switching && proposal ? {
+        id: proposal.id, by: proposal.by, destination: proposal.destination, stage: proposal.stage,
       } : undefined }
   }
   function publish(room: Room, time = now()) {
@@ -59,15 +61,14 @@ export function cardRooms(channel: Namespace<CardClientEvents, CardServerEvents>
   function commandReply(room: Room, member: Member, command: Command, time: number): Reply {
     if (command.kind === 'switch') {
       const table = room.table
-      if (room.switching || (table.phase !== 'lobby' && table.phase !== 'result') || !isDuelGame(command.destination)) {
+      if (room.switching || (table.phase !== 'lobby' && table.phase !== 'result')) {
         return fail('Pergantian tersedia dari lobi atau hasil pertandingan.')
       }
-      if (table.humans.length > 2) return fail('Game tujuan mendukung dua orang. Atur pemain di lobi terlebih dahulu.')
+      if (isDuelGame(command.destination) && table.humans.length > 2) return fail('Game tujuan mendukung dua orang. Atur pemain di lobi terlebih dahulu.')
       const players = [...room.members].sort((a, b) => Number(b.seat === table.host) - Number(a.seat === table.host))
       if (players.some(player => !player.socket)) return fail('Tunggu teman tersambung kembali.')
-      const selection = new GameSelection<GameId>(COLOR_CLASH, isDuelGame)
-      const side = players[0] === member ? 1 : 2
-      const reply = selection.propose(side, command.destination, randomUUID(), players.length === 2, time)
+      const selection = new GameSelection<GameId, Seat>(COLOR_CLASH, id => id === BRAIN_BRAWL || id === HANGMAN || isDuelGame(id))
+      const reply = selection.propose(member.seat, command.destination, randomUUID(), players.map(player => player.seat), time)
       if (reply.ok) {
         room.switching = { players, selection }
         table.notice = ''
@@ -77,18 +78,24 @@ export function cardRooms(channel: Namespace<CardClientEvents, CardServerEvents>
     const switching = room.switching
     if (command.kind === 'switch-reply' || command.kind === 'switch-loaded') {
       if (!switching) return fail('Usulan ganti game sudah berakhir.')
-      const side = switching.players[0] === member ? 1 : 2
       const { selection, players } = switching
       if (command.kind === 'switch-reply' && !['accept', 'decline', 'cancel'].includes(command.response)) return fail('Pilihan tidak dikenal.')
-      const reply = command.kind === 'switch-reply' ? selection.respond(side, command.proposal, command.response, time)
-        : selection.loaded(side, command.proposal, command.success === true, players.length === 2, time)
+      const reply = command.kind === 'switch-reply' ? selection.respond(member.seat, command.proposal, command.response, time)
+        : selection.loaded(member.seat, command.proposal, command.success === true, players.length > 1, time)
       if (reply.ok && !selection.proposal) {
-        if (isDuelGame(selection.gameId)) {
-          const destination = selection.gameId
-          const sessions = moveToDuel(room.code, destination, players.map(item => ({
-            token: item.token, name: room.table.players[item.seat]!.name,
-          })))
-          players.forEach((item, index) => item.socket?.emit('transfer', { game: destination, session: sessions[index] }))
+        const destination = selection.gameId
+        if (destination !== COLOR_CLASH) {
+          const identities = players.map(item => ({ token: item.token, name: room.table.players[item.seat]!.name }))
+          if (destination === BRAIN_BRAWL) {
+            moveToBrain(room.code, identities)
+            players.forEach((item, index) => item.socket?.emit('move:brain', { code: room.code, token: item.token, seat: (index + 1) as Seat }))
+          } else if (destination === HANGMAN) {
+            moveToHangman(room.code, identities)
+            players.forEach((item, index) => item.socket?.emit('move:hangman', { code: room.code, token: item.token, seat: (index + 1) as Seat }))
+          } else if (isDuelGame(destination)) {
+            const sessions = moveToDuel(room.code, destination, identities)
+            players.forEach((item, index) => item.socket?.emit('transfer', { game: destination, session: sessions[index] }))
+          }
           rooms.delete(room.code)
           for (const item of room.members) entryTickets.delete(item.key)
           room.members.clear()
@@ -164,7 +171,7 @@ export function cardRooms(channel: Namespace<CardClientEvents, CardServerEvents>
         if (entry.code !== undefined) {
           if (typeof entry.code !== 'string' || !ROOM_CODE.test(entry.code)) return ack(fail('Masukkan kode room enam karakter.'))
           room = rooms.get(entry.code)
-          if (!room) return ack(fail('Room Color Clash tidak ditemukan.'))
+          if (!room) return ack(fail('Room ' + UNO_TITLE + ' tidak ditemukan.'))
         } else {
           if (rooms.size >= LIMIT) return ack(fail('Server sedang penuh.'))
           let code: string
@@ -258,6 +265,7 @@ export function cardRooms(channel: Namespace<CardClientEvents, CardServerEvents>
     adopt(code: string, players: MigratingPlayer[]) {
       const time = now()
       const room = create(code, time)
+      room.table.capacity = Math.max(2, players.length)
       players.forEach((item, index) => {
         const seat = (index + 1) as Seat
         room.table.add(seat, { ...human(item.name || 'Pemain ' + seat), away: time })

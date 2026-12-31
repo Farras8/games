@@ -1,4 +1,4 @@
-import type { DuelGame } from '../../shared/game-catalog'
+import type { GameId } from '../../shared/game-catalog'
 import { botDelay, decide } from './bot'
 import { defaults, EMOTES, LEVELS, SEATS, teamOf, validSettings, type Level, type Seat, type Settings } from './rules'
 import { Round, type Action, type RoundResult } from './sim'
@@ -20,7 +20,7 @@ export type Command =
   | { kind: 'ready' | 'start' | 'again' | 'lobby' | 'pause' | 'resume' | 'next' }
   | { kind: 'emote', index: number }
   | { kind: 'action', round: number, step: number, action: Action }
-  | { kind: 'switch', destination: DuelGame }
+  | { kind: 'switch', destination: GameId }
   | { kind: 'switch-reply', proposal: string, response: 'accept' | 'decline' | 'cancel' }
   | { kind: 'switch-loaded', proposal: string, success: boolean }
 

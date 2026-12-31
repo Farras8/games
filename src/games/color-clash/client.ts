@@ -46,7 +46,8 @@ export class CardClient {
   private retry?: ReturnType<typeof setTimeout>
   private stopped = false
 
-  constructor(private readonly changed: () => void, private readonly transfer: (event: Transfer) => void) {}
+  constructor(private readonly changed: () => void, private readonly transfer: (event: Transfer) => void,
+    private readonly moveToBrain?: (session: CardSession) => void, private readonly moveToHangman?: (session: CardSession) => void) {}
 
   get connected() { return Boolean(this.socket?.connected && this.session && !this.busy) }
 
@@ -77,6 +78,14 @@ export class CardClient {
     })
     socket.on('transfer', event => {
       this.transfer(event)
+      this.reset()
+    })
+    socket.on('move:brain', session => {
+      this.moveToBrain?.(session)
+      this.reset()
+    })
+    socket.on('move:hangman', session => {
+      this.moveToHangman?.(session)
       this.reset()
     })
     this.socket = socket

@@ -1,11 +1,12 @@
+import { UNO_TITLE } from '../../shared/game-catalog'
 import './style.css'
 
 export function showGuide(host: HTMLElement) {
   const dialog = document.createElement('dialog')
   dialog.className = 'cc-dialog arcade-dialog'
-  dialog.setAttribute('aria-label', 'Panduan Color Clash')
+  dialog.setAttribute('aria-label', 'Panduan ' + UNO_TITLE)
   dialog.innerHTML = `
-    <h2>Panduan Color Clash</h2>
+    <h2>Panduan ${UNO_TITLE}</h2>
     <p>Habiskan kartu sebelum lawan. Mulai dengan tujuh kartu dan satu token Jejak.</p>
     <details open><summary>Satu giliran</summary>
       <p>Cocokkan warna aktif, angka, atau simbol aksi pada kartu teratas. Koral 4 bisa ditutup Biru 4. Ketuk kartu, lalu ketuk <strong>Mainkan</strong>. Kamu juga bisa ketuk kartu yang sama sekali lagi.</p>

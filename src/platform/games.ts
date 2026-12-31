@@ -1,7 +1,7 @@
 import type { Session } from '../shared/protocol'
 import type { CardSession } from '../games/color-clash/protocol'
 import type { GameId } from '../shared/game-catalog'
-import { COLOR_CLASH, DAPUR, SMASH, releasedGames } from '../shared/game-catalog'
+import { BRAIN_BRAWL, COLOR_CLASH, DAPUR, HANGMAN, SMASH, UNO_SLUG, UNO_TITLE, releasedGames } from '../shared/game-catalog'
 
 export type GameEntry = {
   code?: string
@@ -10,7 +10,9 @@ export type GameEntry = {
   join?: boolean
   carryRoom?: boolean
   cardResume?: CardSession
-  changeGame?: (id: GameId, resume?: Session) => void
+  brainResume?: CardSession
+  hangmanResume?: CardSession
+  changeGame?: (id: GameId, resume?: Session, migrating?: CardSession) => void
 }
 
 export type GameView = {
@@ -63,14 +65,36 @@ const registry: Record<GameId, Game> = {
   },
   [COLOR_CLASH]: {
     id: COLOR_CLASH,
-    slug: COLOR_CLASH,
-    title: 'Color Clash',
+    slug: UNO_SLUG,
+    title: UNO_TITLE,
     categories: 'Kartu · 2–4 pemain',
     description: 'Cocokkan warna atau angka, manfaatkan Jejak, dan habiskan kartu sebelum lawan.',
     modes: ['Solo', 'Main Lokal', 'Main Online'],
     coverClass: 'color-cover',
     prepare: () => import('../games/color-clash'),
     guide: () => import('../games/color-clash/guide'),
+  },
+  [BRAIN_BRAWL]: {
+    id: BRAIN_BRAWL,
+    slug: BRAIN_BRAWL,
+    title: 'Brain Brawl',
+    categories: 'Adu otak · 2–4 pemain',
+    description: 'Adu cepat berhitung, ingat pola, dan pecahkan teka-teki dalam satu pertandingan.',
+    modes: ['Solo', 'Main Lokal', 'Main Online', 'Latihan'],
+    coverClass: 'brain-cover',
+    prepare: () => import('../games/brain-brawl'),
+    guide: () => import('../games/brain-brawl/guide'),
+  },
+  [HANGMAN]: {
+    id: HANGMAN,
+    slug: HANGMAN,
+    title: 'Hangman',
+    categories: 'Adu otak · 1–4 pemain',
+    description: 'Tebak kata bahasa Inggris sebelum kesempatanmu habis. Pilih satu huruf lagi atau langsung jawab.',
+    modes: ['Solo', 'Main Lokal', 'Main Online', 'Latihan'],
+    coverClass: 'hangman-cover',
+    prepare: () => import('../games/hangman'),
+    guide: () => import('../games/hangman/guide'),
   },
 }
 
