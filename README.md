@@ -2,11 +2,12 @@
 
 Situs game arcade untuk dua pemain. Beranda Duo Arcade memuat katalog, panduan dan akses masuk room. Game dan aset arenanya dimuat ketika dipilih.
 
-## Game dan rancangan
+## Game
 
 - **Dapur Ombak** tersedia di katalog. Selama 120 detik, dua koki berebut satu kompor, mencocokkan masakan dengan tiket, dan mencegat sajian bonus yang meluncur saat kapal oleng.
-- [PRD Duo Arcade](docs/platform/PRD.md) menjelaskan katalog, room lintas game, kontrol HP dan migrasi Dapur Ombak. Tombol Ganti game muncul setelah ada tujuan yang dirilis.
-- **Smash Rush** tersedia di katalog. Pilih Classic, Best of 3 atau Satu Poin, lalu main lokal, online, atau latihan dengan bot. [Aturan dan rancangan Smash Rush](docs/smash-rush/PRD.md)
+- **Smash Rush** tersedia di katalog. Pilih Classic, Best of 3 atau Satu Poin, lalu main lokal, online, atau latihan dengan bot.
+
+Buka **Panduan** dari katalog atau dari dalam game untuk membaca aturan dan kontrol. Pakai **Ganti game** di lobi atau di hasil pertandingan untuk bermain bersama di game lain.
 
 ## Main di browser
 
@@ -53,8 +54,6 @@ Pilih pengalaman baru melalui **Aturan & Koki → Mode** di Main Lokal atau di l
 
 Tekan **Aksi** saat indikator potong berada di zona hijau. Ketuk **Taruh** seperti biasa, atau tahan sambil mengarahkan joystick lalu lepas untuk melempar. Koki yang tangannya kosong bisa menekan **Tangkap** saat bahan mendekat. Ultimate memakai tombol bintang di HP dan F atau J pada keyboard sesuai koki. Coba mekanik ini di **Latihan → Jeda → Alat Latihan → Latihan Selat Kembar**.
 
-Rancangan dan sasaran pengujian ada di [PRD Grand Voyage](docs/grand-voyage/PRD.md).
-
 ## Main Online
 
 Jalankan server pertandingan di terminal terpisah dari Vite.
@@ -85,9 +84,3 @@ npm run preview
 ```
 
 Game memakai Phaser 3 untuk arena, TypeScript untuk simulasi, Vite untuk build, dan Vitest untuk aturan pertandingan. Hasil build ada di `dist/` dan bisa disajikan melalui hosting statis.
-
-- Rancangan gameplay dan kriteria penerimaan ada di [PRD](docs/PRD.md).
-- Alur online, kontrol HP, dan skenario pengujian ada di [PRD online dan mobile](docs/online-mobile/PRD.md).
-- Detail lima mode, enam map, bonus, dan seri ada di [PRD ekspansi](docs/expansion/PRD.md).
-- Model domain, jam simulasi, dan arbitrase aksi ada di [rancangan arsitektur](docs/ARSITEKTUR.md).
-- Tahapan dan skenario QA ada di [panduan implementasi](docs/IMPLEMENTASI.md).

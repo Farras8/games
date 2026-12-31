@@ -2,3 +2,6 @@ node_modules/
 dist/
 dist-server/
 *.local
+/docs/
+*.[mM][dD]
+!/README.md
